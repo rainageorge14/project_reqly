@@ -1,5 +1,6 @@
 import { Schema, SchemaType } from "@google/generative-ai";
 import { getGeminiClient } from "./gemini";
+import { getModelChain, isModelUnavailableError, isQuotaError } from "./generator";
 import {
   FailedTestContext,
   FailureAnalysis,
@@ -77,6 +78,59 @@ function extractJsonCandidate(text: string): string {
   return cleaned;
 }
 
+const CATEGORIES = [
+  "Request Configuration",
+  "Authentication / Authorization",
+  "Validation",
+  "Server Error",
+  "Network / Timeout",
+  "Unexpected Response",
+  "Unknown Cause",
+] as const;
+
+function toStringArray(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).filter(Boolean);
+  if (typeof v === "string" && v.trim()) {
+    return v.split(/\n|(?<=\.)\s+(?=[A-Z])/).map((x) => x.replace(/^[-*\d.)\s]+/, "").trim()).filter(Boolean);
+  }
+  return [];
+}
+
+/** Coerce common model deviations (strings for arrays, loose categories, snake_case keys) into the expected shape. */
+function normalizeAnalysis(raw: unknown): unknown {
+  let obj: unknown = raw;
+  if (Array.isArray(obj)) obj = obj[0];
+  if (!obj || typeof obj !== "object") return obj;
+  const o = obj as Record<string, unknown>;
+  const pick = (...keys: string[]) => keys.map((k) => o[k]).find((v) => v !== undefined);
+
+  const rawCat = String(pick("category", "failureCategory") ?? "").toLowerCase();
+  let category: string = "Unknown Cause";
+  if (/auth/.test(rawCat)) category = "Authentication / Authorization";
+  else if (/valid/.test(rawCat)) category = "Validation";
+  else if (/server/.test(rawCat)) category = "Server Error";
+  else if (/network|timeout/.test(rawCat)) category = "Network / Timeout";
+  else if (/unexpected|response/.test(rawCat)) category = "Unexpected Response";
+  else if (/request|config/.test(rawCat)) category = "Request Configuration";
+  else category = CATEGORIES.find((c) => c.toLowerCase() === rawCat) ?? "Unknown Cause";
+
+  const conf = String(pick("confidence") ?? "").toUpperCase();
+  const confidence = ["LOW", "MEDIUM", "HIGH"].includes(conf) ? conf : "LOW";
+
+  const limitations = toStringArray(pick("limitations", "limitation"));
+  return {
+    summary: String(pick("summary", "analysis", "diagnosis") ?? "No summary provided."),
+    possibleCauses: toStringArray(pick("possibleCauses", "possible_causes", "causes", "rootCauses")),
+    recommendedFixes: toStringArray(pick("recommendedFixes", "recommended_fixes", "fixes", "recommendations")),
+    category,
+    confidence,
+    evidence: toStringArray(pick("evidence", "observations")),
+    limitations: limitations.length
+      ? limitations
+      : ["Backend server logs were not available to the test runner."],
+  };
+}
+
 /**
  * Executes AI diagnostic analysis of failed API test results using Google Gemini.
  */
@@ -121,39 +175,46 @@ ${JSON.stringify(failures, null, 2)}
 Provide your structured diagnostic analysis adhering strictly to the JSON schema.`;
 
   let responseText: string | null = null;
+  let lastError: unknown;
 
-  try {
-    const model = client.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        responseMimeType: "application/json",
-        responseSchema: geminiFailureAnalysisSchema,
-        maxOutputTokens: 2048,
-        temperature: 0.2,
-      },
-      systemInstruction,
-    });
+  outer: for (const candidateModel of getModelChain(modelName)) {
+    for (const structured of [true, false]) {
+      try {
+        const generationConfig: Record<string, unknown> = {
+          responseMimeType: "application/json",
+          maxOutputTokens: 8192,
+          temperature: 0.2,
+        };
+        if (structured) generationConfig.responseSchema = geminiFailureAnalysisSchema;
+        if (structured && /gemini-2\.5/.test(candidateModel)) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
+        const model = client.getGenerativeModel({
+          model: candidateModel,
+          generationConfig: generationConfig as never,
+          systemInstruction,
+        });
+        const result = await model.generateContent(userPrompt);
+        responseText = result.response.text();
+        break outer;
+      } catch (err) {
+        lastError = err;
+        if (isQuotaError(err) || isModelUnavailableError(err)) break; // next model
+        console.warn(
+          `[AI Failure Analysis] ${candidateModel} (structured=${structured}) failed:`,
+          err instanceof Error ? err.message : err
+        );
+      }
+    }
+  }
 
-    const result = await model.generateContent(userPrompt);
-    responseText = result.response.text();
-  } catch (schemaError) {
-    console.warn(
-      `[AI Failure Analysis] Structured schema failed with ${modelName}, falling back to prompt instructions:`,
-      schemaError instanceof Error ? schemaError.message : schemaError
+  if (responseText === null) {
+    const msg = lastError instanceof Error ? lastError.message : String(lastError ?? "");
+    throw new Error(
+      isQuotaError(lastError)
+        ? "Gemini API quota exceeded on all configured models. Wait for the quota to reset or use another AI_API_KEY."
+        : `AI analysis request failed: ${msg.split("\n")[0].slice(0, 300)}`
     );
-
-    // Fallback without structured schema
-    const fallbackModel = client.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        maxOutputTokens: 2048,
-        temperature: 0.2,
-      },
-      systemInstruction,
-    });
-
-    const result = await fallbackModel.generateContent(userPrompt);
-    responseText = result.response.text();
   }
 
   if (!responseText || !responseText.trim()) {
@@ -173,7 +234,7 @@ Provide your structured diagnostic analysis adhering strictly to the JSON schema
     );
   }
 
-  const validation = FailureAnalysisSchema.safeParse(parsed);
+  const validation = FailureAnalysisSchema.safeParse(normalizeAnalysis(parsed));
   if (!validation.success) {
     console.error(
       "Gemini failure analysis did not match schema:",

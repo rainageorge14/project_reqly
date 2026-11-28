@@ -105,20 +105,16 @@ export async function createAndExecuteTestRun(
   // 5. Atomic persistence of results and run metrics
   const savedResults = await db.$transaction(async (tx) => {
     // Save each individual test result
-    const createdResults = [];
-    for (const result of executionSummary.results) {
-      const created = await tx.testResult.create({
-        data: {
-          runId: initialRun.id,
-          testCaseId: result.testCaseId,
-          status: result.status,
-          actualStatus: result.actualStatus,
-          responseTime: result.responseTime,
-          error: result.error,
-        },
-      });
-      createdResults.push(created);
-    }
+    const createdResults = await tx.testResult.createManyAndReturn({
+      data: executionSummary.results.map((result) => ({
+        runId: initialRun.id,
+        testCaseId: result.testCaseId,
+        status: result.status,
+        actualStatus: result.actualStatus,
+        responseTime: result.responseTime,
+        error: result.error,
+      })),
+    });
 
     // Update TestRun record
     await tx.testRun.update({

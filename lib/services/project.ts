@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { db } from "@/lib/db";
 import { ProjectInput } from "@/lib/validations/project";
 import { logAudit } from "./audit";
@@ -19,9 +20,11 @@ export async function getUserProjects(userId: string) {
   });
 }
 
-export async function getProjectById(projectId: string, userId: string) {
-  const project = await db.project.findUnique({
-    where: { id: projectId },
+export const getProjectById = cache(async (projectId: string, userId: string) => {
+  // Ownership enforced in the query itself; cached per request so the layout,
+  // page and services share a single DB round trip.
+  return db.project.findFirst({
+    where: { id: projectId, userId },
     include: {
       _count: {
         select: {
@@ -33,13 +36,7 @@ export async function getProjectById(projectId: string, userId: string) {
       },
     },
   });
-
-  if (!project) return null;
-  // Enforce server-side ownership
-  if (project.userId !== userId) return null;
-
-  return project;
-}
+});
 
 export async function createProject(userId: string, data: ProjectInput) {
   const project = await db.project.create({
@@ -110,7 +107,7 @@ export async function deleteProject(projectId: string, userId: string) {
 }
 
 export async function getDashboardMetrics(userId: string) {
-  const [projects, testRuns, securityFindings] = await Promise.all([
+  const [projects, testRuns, securityFindings, totalTestRuns, aggregateTests] = await Promise.all([
     db.project.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
@@ -149,22 +146,21 @@ export async function getDashboardMetrics(userId: string) {
         },
       },
     }),
+    db.testRun.count({
+      where: { project: { userId } },
+    }),
+    db.testRun.aggregate({
+      where: { project: { userId } },
+      _sum: {
+        totalTests: true,
+        passed: true,
+        failed: true,
+        warnings: true,
+      },
+    }),
   ]);
 
   const projectCount = projects.length;
-  const totalTestRuns = await db.testRun.count({
-    where: { project: { userId } },
-  });
-
-  const aggregateTests = await db.testRun.aggregate({
-    where: { project: { userId } },
-    _sum: {
-      totalTests: true,
-      passed: true,
-      failed: true,
-      warnings: true,
-    },
-  });
 
   const totalTestsExecuted = aggregateTests._sum.totalTests ?? 0;
   const totalPassed = aggregateTests._sum.passed ?? 0;
