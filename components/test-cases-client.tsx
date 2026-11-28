@@ -415,7 +415,7 @@ export function TestCasesClient({
 
       {/* No Spec Warning Banner */}
       {!hasSpec && (
-        <div className="flex items-start justify-between gap-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300">
+        <div className="flex flex-col items-start justify-between gap-3 rounded-lg border border-amber-500/30 sm:flex-row sm:gap-4 bg-amber-500/10 p-4 text-xs text-amber-300">
           <div className="flex items-start gap-3">
             <FileCode2 className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
             <div>
@@ -646,9 +646,9 @@ export function TestCasesClient({
                     onClick={() =>
                       setExpandedId(isExpanded ? null : tc.id)
                     }
-                    className="flex cursor-pointer items-center justify-between gap-3 p-3.5 select-none"
+                    className="flex cursor-pointer items-start justify-between gap-3 p-3 select-none sm:items-center sm:p-3.5"
                   >
-                    <div className="flex flex-1 items-center gap-3 min-w-0">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 sm:flex-nowrap">
                       {/* Method Badge */}
                       <span
                         className={`inline-flex items-center justify-center rounded px-2 py-0.5 font-mono text-[11px] font-bold border ${methodStyle.badge}`}
@@ -664,7 +664,7 @@ export function TestCasesClient({
                       </span>
 
                       {/* Endpoint */}
-                      <span className="font-mono text-xs font-medium text-zinc-200 truncate">
+                      <span className="min-w-0 break-all font-mono text-xs font-medium text-zinc-200 sm:truncate sm:break-normal">
                         {tc.endpoint}
                       </span>
 
@@ -695,7 +695,7 @@ export function TestCasesClient({
 
                   {/* Expanded Detail Panel */}
                   {isExpanded && (
-                    <div className="border-t border-zinc-800/80 p-4 space-y-4 text-xs bg-zinc-950/40">
+                    <div className="border-t border-zinc-800/80 p-3 space-y-4 text-xs bg-zinc-950/40 sm:p-4">
                       {/* Name & Description */}
                       <div>
                         <div className="font-medium text-zinc-200">

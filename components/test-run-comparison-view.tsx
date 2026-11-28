@@ -542,7 +542,7 @@ export function TestRunComparisonView({
                       }`}
                     >
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 sm:flex-nowrap">
                           {item.classification === "REGRESSION" ? (
                             <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
                           ) : item.classification === "RECOVERY" ? (
@@ -559,7 +559,7 @@ export function TestRunComparisonView({
                             {item.method}
                           </span>
 
-                          <span className="font-mono text-zinc-300 truncate">
+                          <span className="min-w-0 break-all font-mono text-zinc-300 sm:truncate sm:break-normal">
                             {item.endpoint}
                           </span>
 
@@ -568,7 +568,7 @@ export function TestRunComparisonView({
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-3 shrink-0 font-mono text-[11px]">
+                        <div className="flex flex-wrap items-center gap-3 sm:shrink-0 font-mono text-[11px]">
                           {/* Outcome badge */}
                           <Badge
                             variant="outline"

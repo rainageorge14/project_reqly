@@ -484,8 +484,8 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
       <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 overflow-hidden">
         {/* Filter Bar */}
         <div className="flex flex-col gap-3 border-b border-zinc-800/80 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-64">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div className="relative w-full sm:w-64">
               <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
               <Input
                 placeholder="Search findings or endpoints..."
@@ -551,7 +551,7 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
                   key={finding.id}
                   className="p-4 transition-colors hover:bg-zinc-800/20"
                 >
-                  <div className="flex items-start justify-between gap-4">
+                  <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                     <div className="space-y-1.5 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge
@@ -566,13 +566,13 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
                         >
                           {st.label}
                         </Badge>
-                        <span className="font-semibold text-sm text-zinc-100 truncate">
+                        <span className="min-w-0 break-words font-semibold text-sm text-zinc-100">
                           {finding.title}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
-                        <span className="rounded bg-zinc-950 px-2 py-0.5 border border-zinc-800">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-zinc-400">
+                        <span className="min-w-0 break-all rounded bg-zinc-950 px-2 py-0.5 border border-zinc-800">
                           {finding.endpoint}
                         </span>
                         <span className="text-[11px] text-zinc-500">
@@ -582,7 +582,7 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
                     </div>
 
                     {/* Status Actions & Toggle */}
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 sm:shrink-0">
                       <select
                         disabled={updatingId === finding.id}
                         value={finding.status}
@@ -592,7 +592,7 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
                             e.target.value as SecurityStatus
                           )
                         }
-                        className="h-7 rounded border border-zinc-800 bg-zinc-950 px-2 text-[11px] text-zinc-300 font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                        className="h-9 min-w-0 flex-1 rounded border border-zinc-800 bg-zinc-950 px-2 text-[11px] sm:h-7 sm:flex-none text-zinc-300 font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500"
                       >
                         <option value="OPEN">Mark Open</option>
                         <option value="RESOLVED">Mark Resolved</option>

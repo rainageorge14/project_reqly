@@ -34,7 +34,7 @@ export default async function ProjectLayout({
     <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100 selection:bg-zinc-800 selection:text-white">
       <Navbar user={user} />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+      <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
         {/* Breadcrumb */}
         <div className="mb-4">
           <Link
@@ -47,11 +47,11 @@ export default async function ProjectLayout({
         </div>
 
         {/* Project Header */}
-        <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-6">
+        <div className="rounded-xl border border-zinc-800/80 bg-zinc-900/30 p-4 sm:p-6">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-3">
-                <h1 className="text-2xl font-semibold tracking-tight text-white">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight text-white sm:text-2xl">
                   {project.name}
                 </h1>
                 <span className="rounded border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-[11px] font-mono text-zinc-400">
@@ -64,10 +64,10 @@ export default async function ProjectLayout({
               </p>
 
               {/* Metadata row */}
-              <div className="flex flex-wrap items-center gap-4 pt-2 text-xs text-zinc-400">
-                <div className="flex items-center gap-1.5 font-mono text-zinc-300">
-                  <Globe className="h-3.5 w-3.5 text-zinc-500" />
-                  <span className="rounded border border-zinc-800/80 bg-zinc-950 px-2 py-0.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 text-xs text-zinc-400">
+                <div className="flex min-w-0 max-w-full items-center gap-1.5 font-mono text-zinc-300">
+                  <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <span className="min-w-0 break-all rounded border border-zinc-800/80 bg-zinc-950 px-2 py-0.5">
                     {project.baseUrl}
                   </span>
                 </div>
@@ -83,7 +83,7 @@ export default async function ProjectLayout({
           </div>
 
           {/* Navigation Tabs */}
-          <div className="mt-6">
+          <div className="mt-4 sm:mt-6">
             <ProjectWorkspaceTabs projectId={project.id} />
           </div>
         </div>

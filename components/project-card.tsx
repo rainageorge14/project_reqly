@@ -57,7 +57,7 @@ export function ProjectCard({ project }: ProjectCardProps) {
             </Link>
 
             <DropdownMenu>
-              <DropdownMenuTrigger className="flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 outline-none transition-colors">
+              <DropdownMenuTrigger className="flex h-9 w-9 -my-1.5 -mr-1.5 items-center justify-center rounded-md text-zinc-400 sm:h-6 sm:w-6 sm:my-0 sm:mr-0 hover:bg-zinc-800 hover:text-zinc-200 outline-none transition-colors">
                 <MoreVertical className="h-3.5 w-3.5" />
                 <span className="sr-only">Project options</span>
               </DropdownMenuTrigger>
@@ -96,7 +96,7 @@ export function ProjectCard({ project }: ProjectCardProps) {
         </div>
 
         {/* Footer info & stats */}
-        <div className="mt-4 flex items-center justify-between border-t border-zinc-800/60 pt-3 text-[11px] text-zinc-500">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-zinc-800/60 pt-3 text-[11px] text-zinc-500">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1" title="Test Cases">
               <FlaskConical className="h-3 w-3 text-zinc-400" />

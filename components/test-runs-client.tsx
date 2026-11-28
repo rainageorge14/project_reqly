@@ -930,9 +930,9 @@ export function TestRunsClient({
                       onClick={() =>
                         setExpandedResultId(isExpanded ? null : result.id)
                       }
-                      className="flex cursor-pointer items-center justify-between gap-3 p-3.5 select-none"
+                      className="flex cursor-pointer flex-col gap-2 p-3 select-none sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:p-3.5"
                     >
-                      <div className="flex flex-1 items-center gap-3 min-w-0">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 sm:flex-nowrap">
                         {/* Status Icon */}
                         <div
                           className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${statusBadge.badge}`}
@@ -948,7 +948,7 @@ export function TestRunsClient({
                         </span>
 
                         {/* Endpoint */}
-                        <span className="font-mono text-xs font-medium text-zinc-200 truncate">
+                        <span className="min-w-0 break-all font-mono text-xs font-medium text-zinc-200 sm:truncate sm:break-normal">
                           {result.endpoint}
                         </span>
 
@@ -958,7 +958,7 @@ export function TestRunsClient({
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex flex-wrap items-center gap-3 sm:shrink-0">
                         {/* Status Comparison */}
                         <div className="flex items-center gap-1.5 font-mono text-xs">
                           <span className="text-zinc-500">Exp:</span>

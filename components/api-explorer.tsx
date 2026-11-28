@@ -292,9 +292,9 @@ export function ApiExplorer({
                 {/* Header Row */}
                 <div
                   onClick={() => toggleExpand(key)}
-                  className={`flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors ${colors.bg}`}
+                  className={`flex cursor-pointer items-start justify-between gap-3 px-3 py-3 transition-colors sm:items-center sm:px-4 ${colors.bg}`}
                 >
-                  <div className="flex items-center gap-3 overflow-hidden">
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 sm:flex-nowrap sm:overflow-hidden">
                     {/* Method Badge */}
                     <span
                       className={`inline-flex w-16 shrink-0 items-center justify-center rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${colors.badge}`}
@@ -303,7 +303,7 @@ export function ApiExplorer({
                     </span>
 
                     {/* Path */}
-                    <span className="truncate font-mono text-xs font-medium text-zinc-200">
+                    <span className="min-w-0 break-all font-mono text-xs font-medium text-zinc-200 sm:truncate sm:break-normal">
                       {ep.path}
                     </span>
 
@@ -344,7 +344,7 @@ export function ApiExplorer({
 
                 {/* Expanded Details Panel */}
                 {isExpanded && (
-                  <div className="border-t border-zinc-800/80 bg-zinc-950/60 p-4 text-xs">
+                  <div className="border-t border-zinc-800/80 bg-zinc-950/60 p-3 text-xs sm:p-4">
                     {/* Summary & Description */}
                     {(ep.summary || ep.description) && (
                       <div className="mb-4 space-y-1">
