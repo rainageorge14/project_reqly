@@ -153,7 +153,7 @@ export async function executeTestSuite(
     onProgress?: (completed: number, total: number) => void;
   } = {}
 ): Promise<TestSuiteExecutionSummary> {
-  const concurrency = Math.max(1, options.concurrency || 3);
+  const concurrency = Math.max(1, options.concurrency || 6);
   const timeoutMs = options.timeoutMs || DEFAULT_REQUEST_TIMEOUT_MS;
   const total = testCases.length;
 

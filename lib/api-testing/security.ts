@@ -52,12 +52,42 @@ export function validateTargetUrl(rawUrl: string): {
     };
   }
 
-  // Block IPv4 link-local (169.254.x.x)
-  if (hostnameLower.startsWith("169.254.")) {
+  // Block IPv4 link-local (169.254.x.x) and IPv6 link-local (fe80::)
+  if (
+    hostnameLower.startsWith("169.254.") ||
+    hostnameLower === "fe80::" ||
+    hostnameLower.startsWith("[fe80:") ||
+    hostnameLower.startsWith("fe80:")
+  ) {
     return {
       valid: false,
-      error: `Access to link-local IP range (${parsed.hostname}) is forbidden.`,
+      error: `Access to link-local address (${parsed.hostname}) is forbidden.`,
     };
+  }
+
+  // Enforce production SSRF boundary: block private/loopback in production unless explicitly opted in
+  const isProduction = process.env.NODE_ENV === "production";
+  const allowPrivateInProd = process.env.ALLOW_PRIVATE_NETWORK_TARGETS === "true";
+
+  if (isProduction && !allowPrivateInProd) {
+    const isLoopback =
+      hostnameLower === "localhost" ||
+      hostnameLower === "127.0.0.1" ||
+      hostnameLower === "[::1]" ||
+      hostnameLower === "::1" ||
+      hostnameLower === "0.0.0.0";
+
+    const isPrivateIpv4 =
+      hostnameLower.startsWith("10.") ||
+      hostnameLower.startsWith("192.168.") ||
+      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostnameLower);
+
+    if (isLoopback || isPrivateIpv4) {
+      return {
+        valid: false,
+        error: `Access to private or loopback destination "${parsed.hostname}" is blocked in production environments.`,
+      };
+    }
   }
 
   return { valid: true, url: parsed };

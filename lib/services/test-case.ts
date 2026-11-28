@@ -188,10 +188,8 @@ export async function saveGeneratedTestCases(
       });
     }
 
-    const created = [];
-    for (const tc of generatedCases) {
-      const record = await tx.testCase.create({
-        data: {
+    return tx.testCase.createManyAndReturn({
+      data: generatedCases.map((tc) => ({
           projectId,
           name: tc.name,
           method: tc.method as HttpMethod,
@@ -208,12 +206,8 @@ export async function saveGeneratedTestCases(
             queryParams: tc.requestData?.queryParams ?? {},
             pathParams: tc.requestData?.pathParams ?? {},
           },
-        },
-      });
-      created.push(record);
-    }
-
-    return created;
+      })),
+    });
   });
 
   await logAudit({

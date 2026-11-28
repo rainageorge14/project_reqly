@@ -20,6 +20,9 @@ import {
   Sparkles,
   Wrench,
   Info,
+  GitCompare,
+  Download,
+  FilterX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { EnrichedTestRun } from "@/lib/services/test-run";
 import { EnrichedTestCase } from "@/lib/services/test-case";
 import { TestResultStatus } from "@prisma/client";
+import { TestRunComparisonView } from "@/components/test-run-comparison-view";
 
 interface TestRunsClientProps {
   projectId: string;
@@ -103,6 +107,7 @@ export function TestRunsClient({
     initialRuns.length > 0 ? initialRuns[0].id : null
   );
   const [isRunning, setIsRunning] = useState(false);
+  const [isComparing, setIsComparing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -279,6 +284,23 @@ export function TestRunsClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {runs.length >= 2 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsComparing(!isComparing)}
+              disabled={isRunning}
+              className={`h-9 text-xs transition-colors ${
+                isComparing
+                  ? "border-indigo-500/50 bg-indigo-500/10 text-indigo-300"
+                  : "border-zinc-800 bg-zinc-950 text-zinc-300 hover:bg-zinc-900"
+              }`}
+            >
+              <GitCompare className="mr-1.5 h-3.5 w-3.5" />
+              {isComparing ? "Hide Comparison" : "Compare Runs"}
+            </Button>
+          )}
+
           {availableTestCases.length > 0 && (
             <Button
               variant="outline"
@@ -373,6 +395,17 @@ export function TestRunsClient({
             Dismiss
           </Button>
         </div>
+      )}
+
+      {/* Test Run Comparison View */}
+      {isComparing && runs.length >= 2 && (
+        <TestRunComparisonView
+          projectId={projectId}
+          runs={runs}
+          initialBaseRunId={runs.length >= 2 ? runs[1].id : runs[0].id}
+          initialTargetRunId={runs[0].id}
+          onClose={() => setIsComparing(false)}
+        />
       )}
 
       {/* Test Selection Panel */}
@@ -515,6 +548,42 @@ export function TestRunsClient({
               })}
             </div>
           )}
+
+          {/* Active Run Header with Export Options */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-zinc-900/30 p-3.5 rounded-lg border border-zinc-800/80">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold text-zinc-200">
+                Run #{runs.length - runs.findIndex((r) => r.id === currentRun.id)} Telemetry
+              </span>
+              <span className="font-mono text-[11px] text-zinc-400 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800">
+                ID: {currentRun.id}
+              </span>
+              <span className="text-zinc-500 text-[11px]">
+                {new Date(currentRun.createdAt).toLocaleString()}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <a
+                href={`/api/projects/${projectId}/runs/${currentRun.id}/export?format=json`}
+                download
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-300 hover:text-white hover:bg-zinc-900 transition-colors"
+                title="Download full run report as JSON"
+              >
+                <Download className="h-3 w-3 text-zinc-400" />
+                <span>Export JSON</span>
+              </a>
+              <a
+                href={`/api/projects/${projectId}/runs/${currentRun.id}/export?format=csv`}
+                download
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-300 hover:text-white hover:bg-zinc-900 transition-colors"
+                title="Download full run report as CSV"
+              >
+                <Download className="h-3 w-3 text-zinc-400" />
+                <span>Export CSV</span>
+              </a>
+            </div>
+          </div>
 
           {/* Telemetry Metrics Row */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -995,8 +1064,22 @@ export function TestRunsClient({
               })}
             </div>
           ) : (
-            <div className="rounded-lg border border-dashed border-zinc-800 bg-zinc-950/40 p-8 text-center text-xs text-zinc-500">
-              No test results match the current filter criteria.
+            <div className="rounded-lg border border-dashed border-zinc-800 bg-zinc-950/40 p-8 text-center text-xs text-zinc-500 space-y-2.5">
+              <p>No test results match the current filter criteria.</p>
+              {(statusFilter !== "ALL" || searchQuery.trim() !== "") && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setStatusFilter("ALL");
+                    setSearchQuery("");
+                  }}
+                  className="h-7 text-xs border-zinc-800 text-zinc-300 hover:bg-zinc-900"
+                >
+                  <FilterX className="mr-1.5 h-3 w-3" />
+                  Reset Filters
+                </Button>
+              )}
             </div>
           )}
         </div>

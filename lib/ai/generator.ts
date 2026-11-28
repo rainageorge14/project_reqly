@@ -186,6 +186,26 @@ function normalizeRawTestCase(item: unknown): unknown {
   if (!item || typeof item !== "object") return item;
   const tc = { ...(item as Record<string, unknown>) };
 
+  if (typeof tc.method === "string") tc.method = tc.method.trim().toUpperCase();
+  if (typeof tc.expectedStatus === "string") tc.expectedStatus = parseInt(tc.expectedStatus, 10);
+  if (typeof tc.category === "string") {
+    const c = tc.category.toLowerCase().replace(/[^a-z]/g, "");
+    const map: Record<string, string> = {
+      functional: "Functional",
+      validation: "Validation",
+      edgecase: "Edge Case",
+      edge: "Edge Case",
+      authentication: "Authentication",
+      authn: "Authentication",
+      authorization: "Authorization",
+      authz: "Authorization",
+    };
+    if (map[c]) tc.category = map[c];
+  }
+  for (const k of ["description", "expectedBehavior", "reasoning", "name"] as const) {
+    if (tc[k] == null || tc[k] === "") tc[k] = k === "name" ? "Unnamed test" : "N/A";
+  }
+
   if (tc.requestData && typeof tc.requestData === "object") {
     const rd = { ...(tc.requestData as Record<string, unknown>) };
 
@@ -251,10 +271,103 @@ function normalizeRawTestCase(item: unknown): unknown {
       }
     }
 
+    // Zod expects string values in header/param records; coerce numbers/booleans
+    for (const key of ["headers", "queryParams", "pathParams"] as const) {
+      const rec = rd[key];
+      if (rec && typeof rec === "object" && !Array.isArray(rec)) {
+        rd[key] = Object.fromEntries(
+          Object.entries(rec as Record<string, unknown>).map(([k, v]) => [
+            k,
+            typeof v === "string" ? v : v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v),
+          ])
+        );
+      } else if (rec != null) {
+        rd[key] = {};
+      }
+    }
+
     tc.requestData = rd;
   }
 
   return tc;
+}
+
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err ?? "");
+}
+
+export function isQuotaError(err: unknown): boolean {
+  const m = errorText(err);
+  return /429|RESOURCE_EXHAUSTED|quota|Too Many Requests/i.test(m);
+}
+
+export function isModelUnavailableError(err: unknown): boolean {
+  return /404|not found|no longer available|not supported/i.test(errorText(err));
+}
+
+function isTransientError(err: unknown): boolean {
+  return /503|500|overloaded|UNAVAILABLE|ECONNRESET|fetch failed/i.test(errorText(err));
+}
+
+function describeAiError(err: unknown): string {
+  const m = errorText(err);
+  if (isQuotaError(m)) {
+    const retry = m.match(/retry in ([0-9hms.]+)/i)?.[1];
+    return `Gemini API quota exceeded (free-tier daily limit reached on all configured models)${
+      retry ? `; quota resets in about ${retry.replace(/\.\d+/, "")}` : ""
+    }. Enable billing on your Google AI key, use a different AI_API_KEY, or set AI_FALLBACK_MODELS to models with remaining quota.`;
+  }
+  return m.split("\n")[0].slice(0, 300) || "AI generation failed.";
+}
+
+/** Primary model first, then comma-separated AI_FALLBACK_MODELS (each model has its own quota). */
+export function getModelChain(primary: string): string[] {
+  const extra = (process.env.AI_FALLBACK_MODELS || "gemini-3.5-flash-lite,gemini-flash-lite-latest")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  return Array.from(new Set([primary, ...extra]));
+}
+
+async function callModel(
+  client: ReturnType<typeof getGeminiClient>["client"],
+  model: string,
+  systemInstruction: string,
+  prompt: string,
+  structured: boolean
+) {
+  const generationConfig: Record<string, unknown> = {
+    responseMimeType: "application/json",
+    maxOutputTokens: 16384,
+    temperature: 0.2,
+  };
+  if (structured) {
+    generationConfig.responseSchema = geminiTestSuiteResponseSchema;
+    // Disable "thinking" only on 2.5 models (newer models reject thinkingBudget: 0 with a 400)
+    if (/gemini-2\.5/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  const m = client.getGenerativeModel({
+    model,
+    generationConfig: generationConfig as never,
+    systemInstruction,
+  });
+  return m.generateContent(prompt);
+}
+
+/** Run async tasks with a concurrency limit, preserving order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i], i);
+      }
+    })
+  );
+  return results;
 }
 
 /**
@@ -319,41 +432,44 @@ ${JSON.stringify(endpointsDigest, null, 2)}
 
 Synthesize concise, high-value test cases for these endpoints now.`;
 
-  // Attempt generation with structured responseSchema; fallback gracefully if model doesn't support schema
+  // Quota-aware generation: never burn extra requests on 429s; rotate to other models instead.
+  const modelChain = getModelChain(modelName);
   let response;
+  let usedModel = modelName;
   let usedStructuredSchema = true;
+  let lastError: unknown;
 
-  try {
-    const model = client.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        responseMimeType: "application/json",
-        responseSchema: geminiTestSuiteResponseSchema,
-        maxOutputTokens: 8192,
-        temperature: 0.2,
-      },
-      systemInstruction,
-    });
+  for (const candidateModel of modelChain) {
+    try {
+      response = await callModel(client, candidateModel, systemInstruction, userPrompt, true);
+      usedModel = candidateModel;
+      usedStructuredSchema = true;
+      break;
+    } catch (err) {
+      lastError = err;
+      if (isQuotaError(err) || isModelUnavailableError(err)) {
+        console.warn(`[AI Test Gen] ${candidateModel} unavailable (quota/404); trying next model.`);
+        continue;
+      }
+      if (isTransientError(err)) {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      // Non-quota failure (e.g. schema unsupported): one retry without schema on the same model
+      try {
+        response = await callModel(client, candidateModel, systemInstruction, userPrompt, false);
+        usedModel = candidateModel;
+        usedStructuredSchema = false;
+        break;
+      } catch (err2) {
+        lastError = err2;
+        if (isQuotaError(err2) || isModelUnavailableError(err2)) continue;
+        return { success: false, error: describeAiError(err2) };
+      }
+    }
+  }
 
-    response = await model.generateContent(userPrompt);
-  } catch {
-    // Safe diagnostic log (no secrets)
-    console.warn(
-      `[AI Test Gen] Structured schema not accepted by model ${modelName}. Falling back to standard JSON mime type.`
-    );
-    usedStructuredSchema = false;
-
-    const fallbackModel = client.getGenerativeModel({
-      model: modelName,
-      generationConfig: {
-        responseMimeType: "application/json",
-        maxOutputTokens: 8192,
-        temperature: 0.2,
-      },
-      systemInstruction,
-    });
-
-    response = await fallbackModel.generateContent(userPrompt);
+  if (!response) {
+    return { success: false, error: describeAiError(lastError) };
   }
 
   // Safe diagnostics
@@ -362,7 +478,7 @@ Synthesize concise, high-value test cases for these endpoints now.`;
   const responseText = response.response.text();
 
   console.log(
-    `[AI Test Gen] Batch ${batchIndex + 1}/${totalBatches}: model=${modelName}, endpoints=${batchEndpoints.length}, finishReason=${finishReason || "unknown"}, length=${responseText?.length || 0}, structuredSchema=${usedStructuredSchema}`
+    `[AI Test Gen] Batch ${batchIndex + 1}/${totalBatches}: model=${usedModel}, endpoints=${batchEndpoints.length}, finishReason=${finishReason || "unknown"}, length=${responseText?.length || 0}, structuredSchema=${usedStructuredSchema}`
   );
 
   if (finishReason === "MAX_TOKENS") {
@@ -441,7 +557,7 @@ Synthesize concise, high-value test cases for these endpoints now.`;
   if (validatedCases.length === 0) {
     return {
       success: false,
-      error: `All ${rawList.length} generated test cases failed Zod validation.`,
+      error: `All ${rawList.length} generated test cases failed validation. ${warnings.slice(0, 2).join(" | ")}`,
     };
   }
 
@@ -477,7 +593,7 @@ export async function generateTestCasesFromEndpoints(
     : endpoints;
 
   // Batch endpoints (3 endpoints per batch is optimal for token headroom and depth)
-  const batchSize = Math.max(1, options.batchSize || 3);
+  const batchSize = Math.max(1, options.batchSize || 8);
   const batches: NormalizedEndpoint[][] = [];
   for (let i = 0; i < targetEndpoints.length; i += batchSize) {
     batches.push(targetEndpoints.slice(i, i + batchSize));
@@ -486,14 +602,11 @@ export async function generateTestCasesFromEndpoints(
   const allTestCases: GeneratedTestCase[] = [];
   const allWarnings: string[] = [];
 
-  for (let b = 0; b < batches.length; b++) {
-    const batchResult = await generateBatch(
-      batches[b],
-      options,
-      b,
-      batches.length
-    );
+  const results = await mapLimit(batches, 3, (batch, b) =>
+    generateBatch(batch, options, b, batches.length)
+  );
 
+  for (const batchResult of results) {
     if (!batchResult.success) {
       // Do not save partial test cases if a batch completely fails
       return {
@@ -504,7 +617,6 @@ export async function generateTestCasesFromEndpoints(
         error: batchResult.error,
       };
     }
-
     allTestCases.push(...batchResult.testCases);
     allWarnings.push(...batchResult.warnings);
   }
