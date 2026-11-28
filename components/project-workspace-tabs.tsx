@@ -54,7 +54,10 @@ export function ProjectWorkspaceTabs({ projectId }: ProjectWorkspaceTabsProps) {
 
   return (
     <div className="flex border-b border-zinc-800/80">
-      <nav className="-mb-px flex space-x-1 overflow-x-auto">
+      <nav
+        aria-label="Project sections"
+        className="-mb-px flex space-x-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = tab.exact
@@ -65,7 +68,8 @@ export function ProjectWorkspaceTabs({ projectId }: ProjectWorkspaceTabsProps) {
             <Link
               key={tab.href}
               href={tab.href}
-              className={`flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              aria-current={isActive ? "page" : undefined}
+              className={`flex items-center gap-1.5 border-b-2 px-3.5 py-3 text-xs font-medium whitespace-nowrap sm:py-2.5 transition-colors ${
                 isActive
                   ? "border-zinc-100 text-white"
                   : "border-transparent text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"

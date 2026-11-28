@@ -22,12 +22,12 @@ export function ProjectWorkspaceActions({
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex shrink-0 flex-wrap items-center gap-2">
       <Button
         variant="outline"
         size="sm"
         onClick={() => setEditOpen(true)}
-        className="h-8 border-zinc-800 bg-zinc-900/60 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-white"
+        className="h-9 border-zinc-800 bg-zinc-900/60 text-xs text-zinc-300 sm:h-8 hover:bg-zinc-800 hover:text-white"
       >
         <Pencil className="mr-1.5 h-3.5 w-3.5 text-zinc-400" />
         Edit Project
@@ -36,7 +36,7 @@ export function ProjectWorkspaceActions({
         variant="outline"
         size="sm"
         onClick={() => setDeleteOpen(true)}
-        className="h-8 border-zinc-800 bg-zinc-900/60 text-xs text-red-400 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
+        className="h-9 border-zinc-800 bg-zinc-900/60 text-xs text-red-400 sm:h-8 hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-300"
       >
         <Trash2 className="mr-1.5 h-3.5 w-3.5" />
         Delete

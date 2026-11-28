@@ -97,7 +97,7 @@ export default async function ProjectAiAnalysisPage({
               return (
                 <div
                   key={run.id}
-                  className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-5 space-y-4"
+                  className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4 space-y-4 sm:p-5"
                 >
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-zinc-800/60 pb-3">
                     <div className="flex flex-wrap items-center gap-2">
@@ -129,7 +129,7 @@ export default async function ProjectAiAnalysisPage({
                   </div>
 
                   {/* Summary */}
-                  <div className="text-xs leading-relaxed text-zinc-300 bg-zinc-950/60 p-3 rounded-lg border border-zinc-800/60">
+                  <div className="text-xs leading-relaxed text-zinc-300 bg-zinc-950/60 p-3 rounded-lg border border-zinc-800/60 break-words">
                     {analysis.summary}
                   </div>
 
