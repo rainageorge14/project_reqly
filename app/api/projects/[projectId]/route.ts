@@ -62,9 +62,14 @@ export async function PATCH(req: Request, { params }: RouteParams) {
     return NextResponse.json({ success: true, project: updated });
   } catch (error) {
     console.error("Error updating project:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to update project";
+    const isNotFound =
+      message.toLowerCase().includes("not found") ||
+      message.toLowerCase().includes("unauthorized");
     return NextResponse.json(
-      { error: "Project not found or unauthorized to update" },
-      { status: 404 }
+      { error: isNotFound ? "Project not found or unauthorized to update" : message },
+      { status: isNotFound ? 404 : 500 }
     );
   }
 }
@@ -82,9 +87,14 @@ export async function DELETE(_req: Request, { params }: RouteParams) {
     return NextResponse.json({ success: true, message: "Project deleted" });
   } catch (error) {
     console.error("Error deleting project:", error);
+    const message =
+      error instanceof Error ? error.message : "Failed to delete project";
+    const isNotFound =
+      message.toLowerCase().includes("not found") ||
+      message.toLowerCase().includes("unauthorized");
     return NextResponse.json(
-      { error: "Project not found or unauthorized to delete" },
-      { status: 404 }
+      { error: isNotFound ? "Project not found or unauthorized to delete" : message },
+      { status: isNotFound ? 404 : 500 }
     );
   }
 }

@@ -254,3 +254,57 @@ export async function getProjectTestRuns(
     };
   });
 }
+
+export interface TestRunSummaryItem {
+  id: string;
+  projectId: string;
+  status: TestRunStatus;
+  totalTests: number;
+  passed: number;
+  failed: number;
+  warnings: number;
+  createdAt: string;
+  aiAnalysis: FailureAnalysis | null;
+}
+
+/**
+ * Lightweight test run query omitting individual testResult rows
+ * for summary views such as AI Failure Analysis.
+ */
+export async function getProjectTestRunSummaries(
+  projectId: string,
+  userId: string,
+  limit: number = 20
+): Promise<TestRunSummaryItem[] | null> {
+  const project = await getProjectById(projectId, userId);
+  if (!project) return null;
+
+  const runs = await db.testRun.findMany({
+    where: { projectId },
+    orderBy: { createdAt: "desc" },
+    take: limit,
+    select: {
+      id: true,
+      projectId: true,
+      status: true,
+      totalTests: true,
+      passed: true,
+      failed: true,
+      warnings: true,
+      createdAt: true,
+      aiAnalysis: true,
+    },
+  });
+
+  return runs.map((run) => ({
+    id: run.id,
+    projectId: run.projectId,
+    status: run.status,
+    totalTests: run.totalTests,
+    passed: run.passed,
+    failed: run.failed,
+    warnings: run.warnings,
+    createdAt: run.createdAt.toISOString(),
+    aiAnalysis: (run.aiAnalysis as unknown as FailureAnalysis) || null,
+  }));
+}

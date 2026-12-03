@@ -216,16 +216,20 @@ export async function saveGeneratedTestCases(
     metadata: {
       projectId,
       count: createdRecords.length,
-      model: options.modelName || process.env.AI_MODEL || "gemini-1.5-pro",
+      model: options.modelName || process.env.AI_MODEL || "gemini-2.5-flash",
       clearedPrevious: !!options.clearExisting,
     },
   });
 
-  // Re-fetch all current test cases for real stats
-  const allRecords = await db.testCase.findMany({
-    where: { projectId },
-    orderBy: { createdAt: "desc" },
-  });
+  // Skip an extra DB round-trip when clearing replaced the full suite
+  const allRecords = options.clearExisting
+    ? [...createdRecords].sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
+      )
+    : await db.testCase.findMany({
+        where: { projectId },
+        orderBy: { createdAt: "desc" },
+      });
 
   const enriched = allRecords.map(enrichTestCase);
   const stats = calculateTestCaseStats(enriched);

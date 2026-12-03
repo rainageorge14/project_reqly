@@ -12,7 +12,7 @@ export function getGeminiClient(): { client: GoogleGenerativeAI; modelName: stri
     );
   }
 
-  const modelName = process.env.AI_MODEL || "gemini-1.5-pro";
+  const modelName = process.env.AI_MODEL || "gemini-2.5-flash";
   const client = new GoogleGenerativeAI(apiKey);
 
   return { client, modelName };

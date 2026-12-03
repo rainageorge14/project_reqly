@@ -72,35 +72,38 @@ export async function runProjectSecurityScan(
     endpoints: parsed.result.endpoints,
   });
 
-  // 3. Persist findings to database atomically
+  // 3. Persist findings to database atomically in a single batch insert
+  const findingsToInsert = scanSummary.results
+    .filter(
+      (result) =>
+        result.finding &&
+        (result.status === "CONFIRMED" || result.status === "POTENTIAL")
+    )
+    .map((result) => ({
+      projectId,
+      endpoint: `${result.method} ${result.endpoint}`,
+      severity: result.finding!.severity,
+      title: result.finding!.title,
+      description: `${result.finding!.description}${
+        result.finding!.evidence ? ` Evidence: ${result.finding!.evidence}` : ""
+      }`,
+      recommendation: result.finding!.recommendation,
+      status: "OPEN" as const,
+    }));
+
   const savedFindings = await db.$transaction(async (tx) => {
     // Delete existing OPEN findings for fresh scan results
     await tx.securityFinding.deleteMany({
       where: { projectId, status: "OPEN" },
     });
 
-    const created: SecurityFinding[] = [];
-
-    for (const result of scanSummary.results) {
-      if (result.finding && (result.status === "CONFIRMED" || result.status === "POTENTIAL")) {
-        const item = await tx.securityFinding.create({
-          data: {
-            projectId,
-            endpoint: `${result.method} ${result.endpoint}`,
-            severity: result.finding.severity,
-            title: result.finding.title,
-            description: `${result.finding.description}${
-              result.finding.evidence ? ` Evidence: ${result.finding.evidence}` : ""
-            }`,
-            recommendation: result.finding.recommendation,
-            status: "OPEN",
-          },
-        });
-        created.push(item);
-      }
+    if (findingsToInsert.length === 0) {
+      return [] as SecurityFinding[];
     }
 
-    return created;
+    return tx.securityFinding.createManyAndReturn({
+      data: findingsToInsert,
+    });
   });
 
   await logAudit({

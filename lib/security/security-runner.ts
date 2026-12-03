@@ -39,7 +39,7 @@ export async function executeSecurityScan(
   let inconclusiveCount = 0;
 
   // Process endpoints with bounded concurrency
-  const concurrency = Math.max(1, options.concurrency || 3);
+  const concurrency = Math.max(1, options.concurrency || 6);
 
   for (let i = 0; i < endpoints.length; i += concurrency) {
     const batch = endpoints.slice(i, i + concurrency);

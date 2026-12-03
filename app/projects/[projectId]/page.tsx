@@ -11,9 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { requireAuth } from "@/lib/auth";
-import { getProjectById } from "@/lib/services/project";
-import { db } from "@/lib/db";
-import { parseAndNormalizeOpenApi } from "@/lib/openapi";
+import { getProjectById, getLatestProjectSpec } from "@/lib/services/project";
 
 interface ProjectPageProps {
   params: Promise<{ projectId: string }>;
@@ -23,24 +21,16 @@ export default async function ProjectOverviewPage({ params }: ProjectPageProps) 
   const user = await requireAuth();
   const { projectId } = await params;
 
-  const project = await getProjectById(projectId, user.id);
+  const [project, specData] = await Promise.all([
+    getProjectById(projectId, user.id),
+    getLatestProjectSpec(projectId),
+  ]);
+
   if (!project) {
     notFound();
   }
 
-  // Load project's active OpenAPI specification
-  const spec = await db.apiSpec.findFirst({
-    where: { projectId },
-    orderBy: { createdAt: "desc" },
-  });
-
-  let parsedSpec = null;
-  if (spec) {
-    const parseResult = parseAndNormalizeOpenApi(spec.content);
-    if (parseResult.success) {
-      parsedSpec = parseResult.result;
-    }
-  }
+  const parsedSpec = specData?.parsed ?? null;
 
   return (
     <div className="space-y-6">

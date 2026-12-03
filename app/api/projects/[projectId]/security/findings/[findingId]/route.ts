@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getSession } from "@/lib/auth";
-import { updateFindingStatus } from "@/lib/services/security";
+import {
+  getProjectSecurityOverview,
+  updateFindingStatus,
+} from "@/lib/services/security";
 import { SecurityStatus } from "@prisma/client";
 
 interface RouteParams {
@@ -44,11 +47,13 @@ export async function PATCH(req: Request, { params }: RouteParams) {
       session.id,
       parsed.data.status as SecurityStatus
     );
+    const overview = await getProjectSecurityOverview(projectId, session.id);
 
     return NextResponse.json(
       {
         success: true,
         finding: updated,
+        overview,
       },
       { status: 200 }
     );

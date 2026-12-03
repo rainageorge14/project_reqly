@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { requireAuth } from "@/lib/auth";
 import { getProjectById } from "@/lib/services/project";
-import { getProjectTestRuns } from "@/lib/services/test-run";
+import { getProjectTestRunSummaries } from "@/lib/services/test-run";
 
 interface AiAnalysisPageProps {
   params: Promise<{ projectId: string }>;
@@ -41,7 +41,7 @@ export default async function ProjectAiAnalysisPage({
     notFound();
   }
 
-  const runs = (await getProjectTestRuns(projectId, user.id, 20)) || [];
+  const runs = (await getProjectTestRunSummaries(projectId, user.id, 20)) || [];
   const analyzedRuns = runs.filter((r) => r.aiAnalysis);
   const unanalyzedFailedRuns = runs.filter((r) => r.failed > 0 && !r.aiAnalysis);
 

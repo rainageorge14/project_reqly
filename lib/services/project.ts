@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { db } from "@/lib/db";
 import { ProjectInput } from "@/lib/validations/project";
+import { parseAndNormalizeOpenApi } from "@/lib/openapi";
 import { logAudit } from "./audit";
 
 export async function getUserProjects(userId: string) {
@@ -36,6 +37,26 @@ export const getProjectById = cache(async (projectId: string, userId: string) =>
       },
     },
   });
+});
+
+/**
+ * Fetches and normalizes a project's latest OpenAPI specification once per request.
+ */
+export const getLatestProjectSpec = cache(async (projectId: string) => {
+  const spec = await db.apiSpec.findFirst({
+    where: { projectId },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (!spec || !spec.content) {
+    return null;
+  }
+
+  const parsed = parseAndNormalizeOpenApi(spec.content);
+  return {
+    spec,
+    parsed: parsed.success ? parsed.result : null,
+  };
 });
 
 export async function createProject(userId: string, data: ProjectInput) {

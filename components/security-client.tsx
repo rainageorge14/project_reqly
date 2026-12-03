@@ -158,11 +158,15 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
         throw new Error(json.error || "Security scan execution failed.");
       }
 
-      // Re-fetch overview for updated state
-      const overviewRes = await fetch(`/api/projects/${projectId}/security/scan`);
-      const overviewJson = await overviewRes.json();
-      if (overviewRes.ok && overviewJson.success) {
-        setData(overviewJson.data);
+      if (json.overview) {
+        setData(json.overview);
+      } else {
+        // Fallback re-fetch if overview wasn't included
+        const overviewRes = await fetch(`/api/projects/${projectId}/security/scan`);
+        const overviewJson = await overviewRes.json();
+        if (overviewRes.ok && overviewJson.success) {
+          setData(overviewJson.data);
+        }
       }
 
       const issueCount = Array.isArray(json.findings)
@@ -204,11 +208,15 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
         throw new Error(json.error || "Failed to update finding status.");
       }
 
-      // Refresh overview data
-      const overviewRes = await fetch(`/api/projects/${projectId}/security/scan`);
-      const overviewJson = await overviewRes.json();
-      if (overviewRes.ok && overviewJson.success) {
-        setData(overviewJson.data);
+      if (json.overview) {
+        setData(json.overview);
+      } else {
+        // Fallback refresh overview data
+        const overviewRes = await fetch(`/api/projects/${projectId}/security/scan`);
+        const overviewJson = await overviewRes.json();
+        if (overviewRes.ok && overviewJson.success) {
+          setData(overviewJson.data);
+        }
       }
     } catch (err) {
       setErrorMessage(

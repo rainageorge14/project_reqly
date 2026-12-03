@@ -38,12 +38,14 @@ export async function POST(_req: Request, { params }: RouteParams) {
       projectId,
       session.id
     );
+    const overview = await getProjectSecurityOverview(projectId, session.id);
 
     return NextResponse.json(
       {
         success: true,
         summary,
         findings,
+        overview,
       },
       { status: 200 }
     );

@@ -132,7 +132,7 @@ export async function POST(req: Request, { params }: RouteParams) {
       generationResult.testCases,
       {
         clearExisting,
-        modelName: process.env.AI_MODEL || "gemini-1.5-pro",
+        modelName: process.env.AI_MODEL || "gemini-2.5-flash",
       }
     );
 
