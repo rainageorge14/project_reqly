@@ -72,7 +72,7 @@ export async function executeSecurityScan(
   }
 
   const durationMs = Math.round(performance.now() - start);
-  const score = calculateSecurityScore(findings, inconclusiveCount);
+  const score = calculateSecurityScore(findings, inconclusiveCount, results.length);
 
   return {
     projectId,

@@ -5,6 +5,7 @@ import { parseAndNormalizeOpenApi } from "@/lib/openapi";
 import {
   executeSecurityScan,
   calculateSecurityScore,
+  createUnscannedSecurityScore,
   SecurityScoreDetails,
   SecurityScanSummary,
   SecurityCheckFinding,
@@ -15,6 +16,7 @@ export interface ProjectSecurityOverview {
   projectId: string;
   projectName: string;
   baseUrl: string;
+  hasScanned: boolean;
   score: SecurityScoreDetails;
   totalFindings: number;
   openFindings: number;
@@ -107,6 +109,8 @@ export async function runProjectSecurityScan(
     metadata: {
       projectId,
       totalChecks: scanSummary.totalChecks,
+      passedCount: scanSummary.passedCount,
+      inconclusiveCount: scanSummary.inconclusiveCount,
       findingsCount: savedFindings.length,
       score: scanSummary.score.score,
       grade: scanSummary.score.grade,
@@ -130,10 +134,22 @@ export async function getProjectSecurityOverview(
   const project = await getProjectById(projectId, userId);
   if (!project) return null;
 
-  const findings = await db.securityFinding.findMany({
-    where: { projectId },
-    orderBy: { createdAt: "desc" },
-  });
+  const [findings, lastScanAudit] = await Promise.all([
+    db.securityFinding.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+    }),
+    db.auditLog.findFirst({
+      where: {
+        action: "SECURITY_SCAN_EXECUTE",
+        metadata: {
+          path: ["projectId"],
+          equals: projectId,
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
 
   const bySeverity: Record<SecuritySeverity, number> = {
     CRITICAL: 0,
@@ -169,15 +185,31 @@ export async function getProjectSecurityOverview(
     }
   }
 
-  const score = calculateSecurityScore(activeCheckFindings, 0);
+  const hasScanned = Boolean(lastScanAudit) || findings.length > 0;
+  const auditMeta =
+    lastScanAudit?.metadata && typeof lastScanAudit.metadata === "object"
+      ? (lastScanAudit.metadata as Record<string, unknown>)
+      : null;
+  const inconclusiveCount =
+    typeof auditMeta?.inconclusiveCount === "number" ? auditMeta.inconclusiveCount : 0;
+  const totalChecks =
+    typeof auditMeta?.totalChecks === "number" ? auditMeta.totalChecks : undefined;
 
-  const lastScanDate =
-    findings.length > 0 ? findings[0].createdAt.toISOString() : null;
+  const score = hasScanned
+    ? calculateSecurityScore(activeCheckFindings, inconclusiveCount, totalChecks)
+    : createUnscannedSecurityScore();
+
+  const lastScanDate = lastScanAudit
+    ? lastScanAudit.createdAt.toISOString()
+    : findings.length > 0
+    ? findings[0].createdAt.toISOString()
+    : null;
 
   return {
     projectId,
     projectName: project.name,
     baseUrl: project.baseUrl,
+    hasScanned,
     score,
     totalFindings: findings.length,
     openFindings,

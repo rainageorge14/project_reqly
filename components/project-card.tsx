@@ -42,22 +42,22 @@ export function ProjectCard({ project }: ProjectCardProps) {
 
   return (
     <>
-      <div className="group relative flex flex-col justify-between rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-4 transition-all hover:border-zinc-700 hover:bg-zinc-900/70">
+      <div className="group relative flex cursor-pointer flex-col justify-between rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-4 transition-all hover:border-zinc-700 hover:bg-zinc-900/70 focus-within:border-zinc-600">
         <div>
           {/* Header */}
           <div className="flex items-start justify-between gap-2">
             <Link
               href={`/projects/${project.id}`}
-              className="group/title flex items-center gap-1.5 focus:outline-none"
+              className="flex items-center gap-1.5 focus:outline-none after:absolute after:inset-0 after:z-0"
             >
-              <h3 className="text-sm font-medium text-zinc-100 transition-colors group-hover/title:text-white">
+              <h3 className="text-sm font-medium text-zinc-100 transition-colors group-hover:text-white">
                 {project.name}
               </h3>
-              <ArrowUpRight className="h-3.5 w-3.5 text-zinc-500 opacity-0 transition-opacity group-hover/title:opacity-100" />
+              <ArrowUpRight className="h-3.5 w-3.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100" />
             </Link>
 
             <DropdownMenu>
-              <DropdownMenuTrigger className="flex h-9 w-9 -my-1.5 -mr-1.5 items-center justify-center rounded-md text-zinc-400 sm:h-6 sm:w-6 sm:my-0 sm:mr-0 hover:bg-zinc-800 hover:text-zinc-200 outline-none transition-colors">
+              <DropdownMenuTrigger className="relative z-10 flex h-9 w-9 -my-1.5 -mr-1.5 items-center justify-center rounded-md text-zinc-400 sm:h-6 sm:w-6 sm:my-0 sm:mr-0 hover:bg-zinc-800 hover:text-zinc-200 outline-none transition-colors">
                 <MoreVertical className="h-3.5 w-3.5" />
                 <span className="sr-only">Project options</span>
               </DropdownMenuTrigger>

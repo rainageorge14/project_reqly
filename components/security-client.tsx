@@ -86,6 +86,7 @@ const STATUS_CONFIG: Record<
 
 function getGradeColor(grade: string): { text: string; bg: string; border: string } {
   switch (grade) {
+    case "A+":
     case "A":
       return {
         text: "text-emerald-400",
@@ -109,6 +110,12 @@ function getGradeColor(grade: string): { text: string; bg: string; border: strin
         text: "text-amber-400",
         bg: "bg-amber-500/10",
         border: "border-amber-500/30",
+      };
+    case "—":
+      return {
+        text: "text-zinc-400",
+        bg: "bg-zinc-800/50",
+        border: "border-zinc-700/80",
       };
     case "F":
     default:
@@ -158,8 +165,15 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
         setData(overviewJson.data);
       }
 
+      const issueCount = Array.isArray(json.findings)
+        ? json.findings.length
+        : (json.summary?.confirmedCount ?? 0) + (json.summary?.potentialCount ?? 0);
+      const inconclusiveCount = json.summary?.inconclusiveCount ?? 0;
+
       setSuccessMessage(
-        `Security inspection completed. Found ${json.summary.findingsCount} issue(s) across ${json.summary.totalChecks} checks.`
+        inconclusiveCount > 0
+          ? `Security inspection completed. Found ${issueCount} issue(s) across ${json.summary.totalChecks} checks (${inconclusiveCount} inconclusive).`
+          : `Security inspection completed. Found ${issueCount} issue(s) across ${json.summary.totalChecks} checks.`
       );
     } catch (err) {
       setErrorMessage(
@@ -326,7 +340,11 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
                   <span className="text-sm font-normal text-zinc-500">/100</span>
                 </div>
                 <div className="text-xs text-zinc-400">
-                  {data.openFindings === 0
+                  {!data.hasScanned
+                    ? "No scan executed yet"
+                    : data.score.grade === "—"
+                    ? "Scan inconclusive (target unreachable)"
+                    : data.openFindings === 0
                     ? "Zero active vulnerabilities"
                     : `${data.openFindings} unresolved issue(s)`}
                 </div>
@@ -340,21 +358,45 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
               Score Deductions
             </span>
             <div className="mt-2 space-y-1.5 text-xs max-h-40 overflow-y-auto pr-1">
-              <div className="flex justify-between text-zinc-400">
-                <span>Baseline Score</span>
-                <span className="font-mono text-zinc-200">100 pts</span>
-              </div>
-              {data.score.deductions.length === 0 ? (
-                <div className="text-[11px] text-emerald-400">
-                  No penalty deductions applied.
-                </div>
-              ) : (
-                data.score.deductions.map((d, i) => (
-                  <div key={i} className="flex justify-between text-rose-400">
-                    <span className="truncate pr-2">{d.reason}</span>
-                    <span className="font-mono shrink-0">-{d.points} pts</span>
+              {!data.hasScanned ? (
+                <>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Baseline Score</span>
+                    <span className="font-mono text-zinc-400">0 pts</span>
                   </div>
-                ))
+                  <div className="text-[11px] text-zinc-500">
+                    Run security checks to evaluate posture.
+                  </div>
+                </>
+              ) : data.score.grade === "—" ? (
+                <>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Baseline Score</span>
+                    <span className="font-mono text-zinc-400">0 pts</span>
+                  </div>
+                  <div className="text-[11px] text-amber-400">
+                    Checks inconclusive; verify target Base URL.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between text-zinc-400">
+                    <span>Baseline Score</span>
+                    <span className="font-mono text-zinc-200">100 pts</span>
+                  </div>
+                  {data.score.deductions.length === 0 ? (
+                    <div className="text-[11px] text-emerald-400">
+                      No penalty deductions applied.
+                    </div>
+                  ) : (
+                    data.score.deductions.map((d, i) => (
+                      <div key={i} className="flex justify-between text-rose-400">
+                        <span className="truncate pr-2">{d.reason}</span>
+                        <span className="font-mono shrink-0">-{d.points} pts</span>
+                      </div>
+                    ))
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -529,13 +571,21 @@ export function SecurityClient({ projectId, initialData }: SecurityClientProps) 
         {/* Findings List */}
         {filteredFindings.length === 0 ? (
           <div className="p-12 text-center">
-            <ShieldCheck className="mx-auto h-10 w-10 text-emerald-500/50" />
+            {data.hasScanned ? (
+              <ShieldCheck className="mx-auto h-10 w-10 text-emerald-500/50" />
+            ) : (
+              <Shield className="mx-auto h-10 w-10 text-zinc-600" />
+            )}
             <div className="mt-3 text-sm font-medium text-zinc-200">
-              No findings match current criteria
+              {!data.hasScanned
+                ? "No security scan executed yet"
+                : "No findings match current criteria"}
             </div>
             <p className="mt-1 text-xs text-zinc-500">
               {data.totalFindings === 0
-                ? "No security findings recorded yet. Click 'Run Security Checks' to scan active endpoints."
+                ? data.hasScanned
+                  ? "Latest scan recorded zero open vulnerabilities. Click 'Run Security Checks' to re-scan."
+                  : "No security findings recorded yet. Click 'Run Security Checks' to scan active endpoints."
                 : "Try adjusting your search or severity filters."}
             </p>
           </div>

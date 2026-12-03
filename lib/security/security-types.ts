@@ -33,7 +33,7 @@ export interface SecurityCheckResult {
 
 export interface SecurityScoreDetails {
   score: number; // 0 to 100
-  grade: "A+" | "A" | "B" | "C" | "D" | "F";
+  grade: "A+" | "A" | "B" | "C" | "D" | "F" | "—";
   summary: string;
   deductions: Array<{
     reason: string;

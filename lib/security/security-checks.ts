@@ -277,7 +277,19 @@ export async function checkErrorDisclosure(
     reqBuild.request.body
   );
 
-  if (!probe.text || probe.status === null) {
+  if (probe.status === null) {
+    return {
+      checkId,
+      name: "Error & Information Disclosure",
+      category: "Error Disclosure",
+      endpoint: endpoint.path,
+      method: endpoint.method,
+      status: "INCONCLUSIVE",
+      durationMs: probe.durationMs,
+    };
+  }
+
+  if (!probe.text) {
     return {
       checkId,
       name: "Error & Information Disclosure",
@@ -509,14 +521,14 @@ export async function checkSecurityHeaders(
     reqBuild.request.headers
   );
 
-  if (!probe.headers) {
+  if (probe.status === null || !probe.headers) {
     return {
       checkId,
       name: "Security Headers & CORS",
       category: "Security Headers",
       endpoint: endpoint.path,
       method: endpoint.method,
-      status: "PASSED",
+      status: "INCONCLUSIVE",
       durationMs: probe.durationMs,
     };
   }
@@ -628,7 +640,19 @@ export async function checkInjectionDelimiterHandling(
     reqBuild.request.body
   );
 
-  if (!probe.text || probe.status === null) {
+  if (probe.status === null) {
+    return {
+      checkId,
+      name: "Injection Delimiter Handling",
+      category: "Input Validation",
+      endpoint: endpoint.path,
+      method: endpoint.method,
+      status: "INCONCLUSIVE",
+      durationMs: probe.durationMs,
+    };
+  }
+
+  if (!probe.text) {
     return {
       checkId,
       name: "Injection Delimiter Handling",

@@ -1,13 +1,51 @@
 import { SecurityCheckFinding, SecurityScoreDetails } from "./security-types";
 
+export const SECURITY_LIMITATIONS = [
+  "Deterministic Rule Base: The score is computed strictly from automated, non-destructive HTTP checks.",
+  "No Active Penetration Testing: The engine does not perform stateful multi-step exploit chains, token extraction, or denial-of-service tests.",
+  "Inconclusive Checks: Inconclusive checks (due to network timeout or unconfigured environments) do not reduce the score but indicate unverified attack surface.",
+  "Context Limitations: Automated tools cannot assess business logic authorization rules that depend on proprietary domain knowledge.",
+];
+
+/**
+ * Returns the baseline unscanned security posture (0/100, grade "—")
+ * before any security checks have been executed.
+ */
+export function createUnscannedSecurityScore(): SecurityScoreDetails {
+  return {
+    score: 0,
+    grade: "—",
+    summary:
+      "No security scan has been executed for this project yet. Click 'Run Security Checks' to evaluate endpoint security posture.",
+    deductions: [],
+    limitations: SECURITY_LIMITATIONS,
+  };
+}
+
 /**
  * Transparent, deterministic score calculation based on identified security findings.
  * Starts at 100 points and applies severity-weighted deductions.
  */
 export function calculateSecurityScore(
   findings: SecurityCheckFinding[],
-  inconclusiveCount: number = 0
+  inconclusiveCount: number = 0,
+  totalChecks?: number
 ): SecurityScoreDetails {
+  if (
+    totalChecks !== undefined &&
+    totalChecks > 0 &&
+    findings.length === 0 &&
+    inconclusiveCount >= totalChecks
+  ) {
+    return {
+      score: 0,
+      grade: "—",
+      summary: `All ${totalChecks} security checks were inconclusive because the target did not respond. Verify the configured Base URL and re-run the scan.`,
+      deductions: [],
+      limitations: SECURITY_LIMITATIONS,
+    };
+  }
+
   let score = 100;
   const deductions: SecurityScoreDetails["deductions"] = [];
 
@@ -43,13 +81,6 @@ export function calculateSecurityScore(
   else if (score >= 60) grade = "D";
   else grade = "F";
 
-  const limitations = [
-    "Deterministic Rule Base: The score is computed strictly from automated, non-destructive HTTP checks.",
-    "No Active Penetration Testing: The engine does not perform stateful multi-step exploit chains, token extraction, or denial-of-service tests.",
-    "Inconclusive Checks: Inconclusive checks (due to network timeout or unconfigured environments) do not reduce the score but indicate unverified attack surface.",
-    "Context Limitations: Automated tools cannot assess business logic authorization rules that depend on proprietary domain knowledge.",
-  ];
-
   let summary = `Security posture index evaluated at ${score}/100 (Grade ${grade}).`;
   if (findings.length === 0) {
     summary += " All executed deterministic security checks passed with zero findings.";
@@ -66,6 +97,6 @@ export function calculateSecurityScore(
     grade,
     summary,
     deductions,
-    limitations,
+    limitations: SECURITY_LIMITATIONS,
   };
 }
