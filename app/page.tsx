@@ -1,6 +1,5 @@
 import Link from "next/link";
 import {
-  ShieldCheck,
   Zap,
   Terminal,
   Bug,
@@ -10,6 +9,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Navbar } from "@/components/navbar";
+import { ReqlyLogo } from "@/components/reqly-logo";
 import { getSession } from "@/lib/auth";
 
 export default async function HomePage() {
@@ -254,7 +254,7 @@ export default async function HomePage() {
       <footer className="border-t border-zinc-800/80 bg-zinc-950 py-6 text-center text-xs text-zinc-500">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-zinc-400" />
+            <ReqlyLogo size={20} className="rounded" />
             <span className="font-medium text-zinc-300">Reqly</span>
             <span className="text-zinc-600">—</span>
             <span>API Testing & Security Intelligence</span>

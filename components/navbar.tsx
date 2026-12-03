@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { ShieldCheck, LogOut, LayoutDashboard, User, Menu } from "lucide-react";
+import { LogOut, LayoutDashboard, User, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ReqlyLogo } from "@/components/reqly-logo";
 import {
   Sheet,
   SheetClose,
@@ -49,9 +50,7 @@ export function Navbar({ user }: NavbarProps) {
             href={user ? "/dashboard" : "/"}
             className="group flex items-center gap-2.5 transition-opacity hover:opacity-90"
           >
-            <div className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 text-zinc-100 shadow-sm">
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            </div>
+            <ReqlyLogo size={28} />
             <div className="flex items-center gap-2">
               <span className="text-sm font-semibold tracking-tight text-white">
                 Reqly
@@ -140,7 +139,7 @@ export function Navbar({ user }: NavbarProps) {
           >
             <SheetHeader className="border-b border-zinc-800/80">
               <SheetTitle className="flex items-center gap-2 text-sm text-white">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                <ReqlyLogo size={22} />
                 Reqly
               </SheetTitle>
             </SheetHeader>

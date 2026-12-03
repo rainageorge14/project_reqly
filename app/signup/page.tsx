@@ -3,10 +3,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ShieldCheck, ArrowRight, Lock, Mail, User } from "lucide-react";
+import { ArrowRight, Lock, Mail, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ReqlyLogo } from "@/components/reqly-logo";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -54,9 +55,7 @@ export default function SignupPage() {
             href="/"
             className="inline-flex items-center gap-2 transition-opacity hover:opacity-90"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-100 shadow-sm">
-              <ShieldCheck className="h-5 w-5 text-emerald-400" />
-            </div>
+            <ReqlyLogo size={36} className="rounded-lg" />
             <span className="text-lg font-semibold tracking-tight text-white">
               Reqly
             </span>
