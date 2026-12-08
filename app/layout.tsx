@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
 
 const ibmPlexSans = IBM_Plex_Sans({
@@ -34,6 +35,11 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-zinc-950 font-sans text-zinc-100 selection:bg-zinc-800 selection:text-white">
         {children}
+        <Script
+          src="https://cloud.umami.is/script.js"
+          data-website-id="17eb7847-b480-403a-9dca-d0b511841859"
+          strategy="afterInteractive"
+        />
       </body>
     </html>
   );
