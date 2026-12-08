@@ -1,0 +1,2 @@
+# Exclude VS Code extension from Vercel web deployments
+extension/

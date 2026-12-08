@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# vscode extension artifacts
+/extension/node_modules
+/extension/dist
+/extension/*.vsix
+/extension/.vscode-test
