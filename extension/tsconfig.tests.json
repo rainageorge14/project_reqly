@@ -4,6 +4,10 @@
     "moduleResolution": "node",
     "target": "ES2022",
     "lib": ["ES2022"],
+    "baseUrl": ".",
+    "paths": {
+      "yaml": ["./node_modules/yaml"]
+    },
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,
@@ -11,6 +15,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["tests/**/*.ts", "src/types/**/*.ts", "src/services/loopback-policy.ts"],
-  "exclude": ["node_modules", "dist", "webview"]
+  "include": ["tests/**/*.ts", "src/types/**/*.ts", "src/services/**/*.ts"],
+  "exclude": ["node_modules", "dist", "webview", "src/views", "src/extension.ts", "src/services/logger.ts", "src/services/secret-storage.ts", "src/services/workspace-storage.ts"]
 }

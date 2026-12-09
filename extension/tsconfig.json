@@ -4,7 +4,10 @@
     "moduleResolution": "node",
     "target": "ES2022",
     "lib": ["ES2022"],
-    "rootDir": "src",
+    "baseUrl": ".",
+    "paths": {
+      "yaml": ["./node_modules/yaml"]
+    },
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,

@@ -1,12 +1,16 @@
 import * as esbuild from "esbuild";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+const testsDir = path.dirname(fileURLToPath(import.meta.url));
+const extensionRoot = path.resolve(testsDir, "..");
+const requireFromExtension = createRequire(path.join(extensionRoot, "package.json"));
+
 async function main() {
-  const testsDir = path.dirname(fileURLToPath(import.meta.url));
   const testFiles = fs
     .readdirSync(testsDir)
     .filter((f) => f.endsWith(".test.ts"))
@@ -27,8 +31,19 @@ async function main() {
       format: "cjs",
       platform: "node",
       target: "node20",
+      external: ["source-map-support"],
       outExtension: { ".js": ".cjs" },
       logLevel: "warning",
+      plugins: [
+        {
+          name: "extension-test-deps",
+          setup(build) {
+            build.onResolve({ filter: /^(yaml|typescript)(\/.*)?$/ }, (args) => ({
+              path: requireFromExtension.resolve(args.path),
+            }));
+          },
+        },
+      ],
     });
 
     const compiledTests = fs
