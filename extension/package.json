@@ -46,8 +46,9 @@
   },
   "scripts": {
     "watch": "node esbuild.mjs --watch",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.webview.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "compile": "node esbuild.mjs",
+    "test": "node tests/run-tests.mjs",
     "package": "npm run typecheck && node esbuild.mjs --production",
     "vscode:prepublish": "npm run package"
   },

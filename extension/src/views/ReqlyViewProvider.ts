@@ -1,23 +1,11 @@
 import * as crypto from "node:crypto";
 import * as vscode from "vscode";
 import { ReqlyOutputLogger } from "../services/logger";
-
-type SurfaceKind = "sidebar" | "panel";
-
-type IncomingWebviewMessage =
-  | { type: "ready" }
-  | { type: "openDashboardPanel" };
-
-function parseIncomingMessage(raw: unknown): IncomingWebviewMessage | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return null;
-  }
-  const candidate = raw as { type?: unknown };
-  if (candidate.type === "ready" || candidate.type === "openDashboardPanel") {
-    return { type: candidate.type };
-  }
-  return null;
-}
+import {
+  HostToWebviewMessage,
+  SurfaceKind,
+  validateWebviewToHostMessage,
+} from "../types/messages";
 
 /**
  * Provides the React-based Reqly dashboard both in the Activity Bar sidebar view
@@ -128,16 +116,24 @@ export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Dis
     webview.html = this.buildWebviewHtml(webview);
 
     const messageSubscription = webview.onDidReceiveMessage((raw: unknown) => {
-      const msg = parseIncomingMessage(raw);
-      if (!msg) {
-        this.logger.warn("Ignored malformed or unsupported webview message.");
+      const validation = validateWebviewToHostMessage(raw);
+      if (!validation.valid) {
+        this.logger.warn(
+          `Rejected invalid webview message: ${validation.reason}`
+        );
         return;
       }
 
+      const msg = validation.message;
       if (msg.type === "ready") {
         this.postInitState(webview, surface);
       } else if (msg.type === "openDashboardPanel") {
         this.openDashboardPanel();
+      } else {
+        // Phase 2A preserves Day 1 scope: log unimplemented operations without executing them
+        this.logger.warn(
+          `Ignored unimplemented operation "${msg.type}" in Phase 2A foundation.`
+        );
       }
     });
 
@@ -151,7 +147,7 @@ export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Dis
       )
       .toString();
 
-    void webview.postMessage({
+    const message: HostToWebviewMessage = {
       type: "init",
       payload: {
         version: this.extensionVersion,
@@ -159,7 +155,9 @@ export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Dis
         workspaceTrusted: vscode.workspace.isTrusted,
         iconUri,
       },
-    });
+    };
+
+    void webview.postMessage(message);
   }
 
   private buildWebviewHtml(webview: vscode.Webview): string {
