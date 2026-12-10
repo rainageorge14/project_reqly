@@ -1,7 +1,28 @@
 import * as esbuild from "esbuild";
+import { createRequire } from "node:module";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const production = process.argv.includes("--production");
 const watch = process.argv.includes("--watch");
+const extensionRoot = path.dirname(fileURLToPath(import.meta.url));
+const requireFromExtension = createRequire(path.join(extensionRoot, "package.json"));
+
+/**
+ * Ensures shared modules imported from `../lib/*` resolve packages (such as `yaml`)
+ * strictly from `extension/node_modules`, never from the root web app's `node_modules`.
+ * @returns {esbuild.Plugin}
+ */
+function extensionDependencyResolutionPlugin() {
+  return {
+    name: "extension-dependency-resolution",
+    setup(build) {
+      build.onResolve({ filter: /^(yaml|typescript)(\/.*)?$/ }, (args) => ({
+        path: requireFromExtension.resolve(args.path),
+      }));
+    },
+  };
+}
 
 /**
  * Shared watch-mode logging plugin so tasks can detect build completion.
@@ -31,14 +52,15 @@ const extensionConfig = {
   entryPoints: ["src/extension.ts"],
   outfile: "dist/extension.js",
   bundle: true,
+  metafile: true,
   format: "cjs",
   platform: "node",
   target: "node20",
-  external: ["vscode"],
+  external: ["vscode", "source-map-support"],
   sourcemap: !production,
   minify: production,
   logLevel: "info",
-  plugins: [buildStatusPlugin("extension")],
+  plugins: [extensionDependencyResolutionPlugin(), buildStatusPlugin("extension")],
 };
 
 /** @type {esbuild.BuildOptions} */
@@ -49,6 +71,7 @@ const webviewConfig = {
   },
   outdir: "dist",
   bundle: true,
+  metafile: true,
   format: "iife",
   platform: "browser",
   target: "es2022",
@@ -61,6 +84,24 @@ const webviewConfig = {
   plugins: [buildStatusPlugin("webview")],
 };
 
+function assertNoRootNodeModulesLeak(metafile, bundleName) {
+  if (!metafile?.inputs) return;
+  const extNodeModules = path.resolve(extensionRoot, "node_modules");
+  const leaked = Object.keys(metafile.inputs).filter((inputPath) => {
+    const resolved = path.resolve(extensionRoot, inputPath);
+    const segments = resolved.split(path.sep);
+    return (
+      segments.includes("node_modules") &&
+      !resolved.startsWith(extNodeModules + path.sep)
+    );
+  });
+  if (leaked.length > 0) {
+    throw new Error(
+      `[${bundleName}] Build isolation violation: resolved dependencies outside extension/node_modules: ${leaked.join(", ")}`
+    );
+  }
+}
+
 async function main() {
   if (watch) {
     const [extCtx, webCtx] = await Promise.all([
@@ -70,10 +111,12 @@ async function main() {
     await Promise.all([extCtx.watch(), webCtx.watch()]);
     console.log("[esbuild] watching extension and webview...");
   } else {
-    await Promise.all([
+    const [extResult, webResult] = await Promise.all([
       esbuild.build(extensionConfig),
       esbuild.build(webviewConfig),
     ]);
+    assertNoRootNodeModulesLeak(extResult.metafile, "extension");
+    assertNoRootNodeModulesLeak(webResult.metafile, "webview");
   }
 }
 

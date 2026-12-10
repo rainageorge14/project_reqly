@@ -1,41 +1,43 @@
 import * as crypto from "node:crypto";
 import * as vscode from "vscode";
+import { ReqlyHostController } from "../services/host-controller";
 import { ReqlyOutputLogger } from "../services/logger";
-
-type SurfaceKind = "sidebar" | "panel";
-
-type IncomingWebviewMessage =
-  | { type: "ready" }
-  | { type: "openDashboardPanel" };
-
-function parseIncomingMessage(raw: unknown): IncomingWebviewMessage | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return null;
-  }
-  const candidate = raw as { type?: unknown };
-  if (candidate.type === "ready" || candidate.type === "openDashboardPanel") {
-    return { type: candidate.type };
-  }
-  return null;
-}
+import {
+  HostToWebviewMessage,
+  SurfaceKind,
+} from "../types/messages";
 
 /**
- * Provides the React-based Reqly dashboard both in the Activity Bar sidebar view
- * and as a full editor tab panel via the `reqly.openDashboard` command.
+ * Provides the React-based Reqly interface both in the Activity Bar sidebar view
+ * and as a full editor tab panel via `reqly.openDashboard`, backed by one
+ * shared authoritative `ReqlyHostController`.
  */
-export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
+export class ReqlyViewProvider
+  implements vscode.WebviewViewProvider, vscode.Disposable
+{
   public static readonly viewType = "reqly.dashboardView";
   public static readonly panelType = "reqly.dashboardPanel";
 
   private sidebarView: vscode.WebviewView | undefined;
   private dashboardPanel: vscode.WebviewPanel | undefined;
   private readonly disposables: vscode.Disposable[] = [];
+  private readonly controllerUnsubscribe: () => void;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly extensionVersion: string,
-    private readonly logger: ReqlyOutputLogger
-  ) {}
+    private readonly logger: ReqlyOutputLogger,
+    private readonly controller: ReqlyHostController
+  ) {
+    this.controllerUnsubscribe = this.controller.subscribe((message) => {
+      if (this.sidebarView) {
+        void this.sidebarView.webview.postMessage(message);
+      }
+      if (this.dashboardPanel) {
+        void this.dashboardPanel.webview.postMessage(message);
+      }
+    });
+  }
 
   public resolveWebviewView(
     webviewView: vscode.WebviewView,
@@ -62,7 +64,7 @@ export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Dis
   public openDashboardPanel(): void {
     if (this.dashboardPanel) {
       this.dashboardPanel.reveal(vscode.ViewColumn.One);
-      this.postInitState(this.dashboardPanel.webview, "panel");
+      void this.postInitState(this.dashboardPanel.webview, "panel");
       return;
     }
 
@@ -99,13 +101,15 @@ export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Dis
     );
   }
 
-  public notifyWorkspaceTrustChanged(): void {
-    if (this.sidebarView) {
-      this.postInitState(this.sidebarView.webview, "sidebar");
-    }
-    if (this.dashboardPanel) {
-      this.postInitState(this.dashboardPanel.webview, "panel");
-    }
+  public notifyWorkspaceContextChanged(): void {
+    void this.controller.notifyWorkspaceContextChanged().then(() => {
+      if (this.sidebarView) {
+        void this.postInitState(this.sidebarView.webview, "sidebar");
+      }
+      if (this.dashboardPanel) {
+        void this.postInitState(this.dashboardPanel.webview, "panel");
+      }
+    });
   }
 
   private getLocalResourceRoots(): vscode.Uri[] {
@@ -128,38 +132,61 @@ export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Dis
     webview.html = this.buildWebviewHtml(webview);
 
     const messageSubscription = webview.onDidReceiveMessage((raw: unknown) => {
-      const msg = parseIncomingMessage(raw);
-      if (!msg) {
-        this.logger.warn("Ignored malformed or unsupported webview message.");
+      const msgType =
+        raw && typeof raw === "object" && !Array.isArray(raw)
+          ? (raw as { type?: unknown }).type
+          : undefined;
+
+      if (msgType === "ready") {
+        void this.postInitState(webview, surface);
         return;
       }
 
-      if (msg.type === "ready") {
-        this.postInitState(webview, surface);
-      } else if (msg.type === "openDashboardPanel") {
-        this.openDashboardPanel();
-      }
+      void this.controller
+        .handleWebviewMessage(raw, {
+          openDashboardPanel: () => this.openDashboardPanel(),
+        })
+        .then(() => {
+          // Selecting an endpoint in the sidebar opens/reveals the main dashboard cleanly
+          if (surface === "sidebar" && msgType === "selectEndpoint") {
+            this.openDashboardPanel();
+          }
+        })
+        .catch((err: unknown) => {
+          this.logger.error(
+            `Unhandled host message error: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        });
     });
 
     localDisposables.push(messageSubscription);
   }
 
-  private postInitState(webview: vscode.Webview, surface: SurfaceKind): void {
+  private async postInitState(
+    webview: vscode.Webview,
+    surface: SurfaceKind
+  ): Promise<void> {
+    const state = await this.controller.ensureInitialized();
     const iconUri = webview
       .asWebviewUri(
         vscode.Uri.joinPath(this.extensionUri, "media", "reqly-icon.png")
       )
       .toString();
 
-    void webview.postMessage({
+    const message: HostToWebviewMessage = {
       type: "init",
       payload: {
         version: this.extensionVersion,
         surface,
         workspaceTrusted: vscode.workspace.isTrusted,
         iconUri,
+        state,
       },
-    });
+    };
+
+    void webview.postMessage(message);
   }
 
   private buildWebviewHtml(webview: vscode.Webview): string {
@@ -196,6 +223,7 @@ export class ReqlyViewProvider implements vscode.WebviewViewProvider, vscode.Dis
   }
 
   public dispose(): void {
+    this.controllerUnsubscribe();
     this.dashboardPanel?.dispose();
     while (this.disposables.length > 0) {
       this.disposables.pop()?.dispose();

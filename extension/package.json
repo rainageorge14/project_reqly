@@ -46,14 +46,16 @@
   },
   "scripts": {
     "watch": "node esbuild.mjs --watch",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.webview.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.webview.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "compile": "node esbuild.mjs",
+    "test": "node tests/run-tests.mjs",
     "package": "npm run typecheck && node esbuild.mjs --production",
     "vscode:prepublish": "npm run package"
   },
   "dependencies": {
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^20.17.0",

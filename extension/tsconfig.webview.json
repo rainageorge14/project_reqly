@@ -5,7 +5,6 @@
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
-    "rootDir": "webview",
     "strict": true,
     "noEmit": true,
     "esModuleInterop": true,
@@ -13,6 +12,6 @@
     "skipLibCheck": true,
     "types": ["react", "react-dom"]
   },
-  "include": ["webview/**/*.ts", "webview/**/*.tsx"],
-  "exclude": ["node_modules", "dist", "src", "tests"]
+  "include": ["webview/**/*.ts", "webview/**/*.tsx", "src/types/**/*.ts"],
+  "exclude": ["node_modules", "dist", "src/extension.ts", "src/services", "src/views", "tests"]
 }
