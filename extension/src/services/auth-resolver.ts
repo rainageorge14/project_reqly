@@ -256,6 +256,34 @@ export class AuthResolver {
     return true;
   }
 
+  /**
+   * Checks strictly inside the extension host whether a credential exists in
+   * SecretStorage for the supplied configuration & origin without returning the secret value.
+   */
+  public async hasCredentialForAuth(
+    auth: AuthenticationConfiguration,
+    targetOrigin?: string
+  ): Promise<{ ok: boolean; reason?: string }> {
+    if (auth.type === "none") {
+      return { ok: true };
+    }
+    const qualified =
+      auth.type === "apiKey"
+        ? this.qualifySecretKey(auth.secretKeyId)
+        : this.qualifySecretKey(auth.secretKeyId, targetOrigin);
+    if (!qualified.ok) {
+      return { ok: false, reason: qualified.message };
+    }
+    const secret = await this.secretStore.getSecret(qualified.key);
+    if (typeof secret !== "string" || secret.length === 0) {
+      return {
+        ok: false,
+        reason: "Configured authentication credential is missing from SecretStorage.",
+      };
+    }
+    return { ok: true };
+  }
+
   public async resolve(input: {
     auth: AuthenticationConfiguration;
     customHeaders: ReadonlyArray<{ key: string; value: string }>;
