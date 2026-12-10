@@ -176,4 +176,32 @@ describe("Request History Service", () => {
     assert.equal(loaded[0].error?.includes("secret-token-999"), false);
     assert.ok(loaded[0].error?.includes("[REDACTED]"));
   });
+
+  it("uses conservative [Manual request] label without template and strips server-controlled status strings", async () => {
+    const backend = createMemoryHistoryBackend();
+    const history = new RequestHistoryService(backend);
+
+    await history.recordEntry("ws-manual", {
+      id: "req-manual-1",
+      method: "GET",
+      sanitizedTemplateUrl: "http://localhost:3000/api/private/user-123/reset",
+      hasTrustedTemplate: false,
+      status: 401,
+      statusText: "Unauthorized Bearer leaked_tok cookie=session_abc eyJhbGciOiJIUzI1NiJ9.aaa.bbb",
+      latencyMs: 12,
+      sizeBytes: 0,
+      error: "Server returned cookie=sess_999 secret=topsecret",
+      hadAuth: false,
+      headersRedacted: 0,
+      queryParamsRedacted: 0,
+    });
+
+    const loaded = await history.loadHistory("ws-manual");
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].url, "http://localhost:3000/[Manual request]");
+    assert.equal(loaded[0].statusText, "Unauthorized");
+    assert.equal(loaded[0].statusText.includes("leaked_tok"), false);
+    assert.equal(loaded[0].error?.includes("sess_999"), false);
+    assert.equal(loaded[0].error?.includes("topsecret"), false);
+  });
 });

@@ -1,132 +1,155 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import {
+  ExtensionViewState,
+  HostToWebviewMessage,
+  SurfaceKind,
+} from "../src/types/messages";
+import { DashboardView } from "./components/DashboardView";
+import { SidebarView } from "./components/SidebarView";
+import { postToHost } from "./components/vscodeBridge";
 
-type SurfaceKind = "sidebar" | "panel";
-
-interface InitPayload {
-  version: string;
-  surface: SurfaceKind;
-  workspaceTrusted: boolean;
-  iconUri: string;
-}
-
-type HostMessage = {
-  type: "init";
-  payload: InitPayload;
+const FALLBACK_STATE: ExtensionViewState = {
+  workspaceTrusted: false,
+  hasWorkspace: false,
+  workspaceNames: [],
+  scanStatus: "idle",
+  scannedFiles: 0,
+  baseUrl: "http://localhost:3000",
+  endpoints: [],
+  diagnostics: [],
+  isScanning: false,
+  requestConfig: {
+    method: "GET",
+    baseUrl: "http://localhost:3000",
+    path: "/api/health",
+    pathParams: {},
+    queryParams: [],
+    headers: [],
+    body: "",
+    bodyContentType: "none",
+    auth: { type: "none" },
+    timeoutMs: 10_000,
+  },
+  history: [],
+  authSecretStatuses: [],
 };
 
-interface VsCodeApi {
-  postMessage(message: { type: "ready" } | { type: "openDashboardPanel" }): void;
-}
-
-declare function acquireVsCodeApi(): VsCodeApi;
-
-const vscodeApi: VsCodeApi | null =
-  typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
-
-function isHostInitMessage(raw: unknown): raw is HostMessage {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return false;
-  }
-  const msg = raw as { type?: unknown; payload?: unknown };
-  if (msg.type !== "init" || !msg.payload || typeof msg.payload !== "object") {
-    return false;
-  }
-  const payload = msg.payload as Record<string, unknown>;
+function isValidHostMessage(raw: unknown): raw is HostToWebviewMessage {
   return (
-    typeof payload.version === "string" &&
-    (payload.surface === "sidebar" || payload.surface === "panel") &&
-    typeof payload.workspaceTrusted === "boolean" &&
-    typeof payload.iconUri === "string"
+    raw !== null &&
+    typeof raw === "object" &&
+    !Array.isArray(raw) &&
+    typeof (raw as { type?: unknown }).type === "string"
   );
 }
 
 function App() {
-  const [state, setState] = useState<InitPayload | null>(null);
+  const [surface, setSurface] = useState<SurfaceKind>("sidebar");
+  const [version, setVersion] = useState("0.1.0");
+  const [iconUri, setIconUri] = useState("");
+  const [hostState, setHostState] = useState<ExtensionViewState | null>(null);
+  const [progressDiscovered, setProgressDiscovered] = useState<number | undefined>();
+  const [lastError, setLastError] = useState<string | undefined>();
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent<unknown>) => {
-      if (isHostInitMessage(event.data)) {
-        setState(event.data.payload);
+      if (!isValidHostMessage(event.data)) {
+        return;
+      }
+
+      const msg = event.data;
+      switch (msg.type) {
+        case "init":
+          setSurface(msg.payload.surface);
+          setVersion(msg.payload.version);
+          setIconUri(msg.payload.iconUri);
+          if (msg.payload.state) {
+            setHostState(msg.payload.state);
+          } else {
+            setHostState({
+              ...FALLBACK_STATE,
+              workspaceTrusted: msg.payload.workspaceTrusted,
+            });
+          }
+          break;
+
+        case "stateSync":
+          setHostState(msg.payload.state);
+          if (!msg.payload.state.isScanning) {
+            setProgressDiscovered(undefined);
+          }
+          break;
+
+        case "scanStarted":
+          setLastError(undefined);
+          setProgressDiscovered(0);
+          break;
+
+        case "scanProgress":
+          setProgressDiscovered(msg.payload.discoveredCount);
+          setHostState((prev) =>
+            prev
+              ? { ...prev, scannedFiles: msg.payload.scannedFiles }
+              : prev
+          );
+          break;
+
+        case "scanError":
+          setLastError(msg.payload.message);
+          setProgressDiscovered(undefined);
+          break;
+
+        case "error":
+          setLastError(msg.payload.message);
+          break;
+
+        case "requestStarted":
+          setLastError(undefined);
+          break;
+
+        default:
+          break;
       }
     };
 
     window.addEventListener("message", handleMessage);
-    vscodeApi?.postMessage({ type: "ready" });
+    postToHost({ type: "ready" });
 
     return () => {
       window.removeEventListener("message", handleMessage);
     };
   }, []);
 
+  if (!hostState) {
+    return (
+      <main className="loading-shell">
+        <span>Initializing Reqly 2.0...</span>
+      </main>
+    );
+  }
+
+  if (surface === "sidebar") {
+    return (
+      <SidebarView
+        version={version}
+        iconUri={iconUri}
+        state={hostState}
+        progressDiscoveredCount={progressDiscovered}
+        lastError={lastError}
+        onClearError={() => setLastError(undefined)}
+      />
+    );
+  }
+
   return (
-    <main className="reqly-shell">
-      <section className="reqly-card">
-        <header className="reqly-header">
-          {state?.iconUri && (
-            <img
-              src={state.iconUri}
-              alt="Reqly logo"
-              className="reqly-logo"
-              width={36}
-              height={36}
-            />
-          )}
-          <div className="reqly-title-group">
-            <h1 className="reqly-title">Reqly 2.0</h1>
-            <p className="reqly-tagline">
-              API Testing · Security · AI Analysis
-            </p>
-          </div>
-        </header>
-
-        <p className="reqly-welcome">
-          Welcome to Reqly for your editor. The extension foundation is ready
-          and isolated from the web deployment. OpenAPI discovery, local HTTP
-          execution, security checks, and optional AI debugging will be layered
-          in over the next phases.
-        </p>
-
-        <div className="reqly-status-list" aria-label="Extension foundation status">
-          <div className="reqly-status-row">
-            <span className="reqly-status-label">Foundation Status</span>
-            <span className="reqly-badge reqly-badge-ready">Ready</span>
-          </div>
-          <div className="reqly-status-row">
-            <span className="reqly-status-label">Extension Version</span>
-            <span className="reqly-mono">v{state?.version ?? "0.1.0"}</span>
-          </div>
-          <div className="reqly-status-row">
-            <span className="reqly-status-label">Workspace Trust</span>
-            <span
-              className={`reqly-badge ${
-                state?.workspaceTrusted
-                  ? "reqly-badge-ready"
-                  : "reqly-badge-restricted"
-              }`}
-            >
-              {state
-                ? state.workspaceTrusted
-                  ? "Trusted"
-                  : "Restricted Mode"
-                : "Checking..."}
-            </span>
-          </div>
-        </div>
-
-        {state?.surface === "sidebar" && (
-          <div className="reqly-actions">
-            <button
-              type="button"
-              className="reqly-button"
-              onClick={() => vscodeApi?.postMessage({ type: "openDashboardPanel" })}
-            >
-              Open Dashboard Tab
-            </button>
-          </div>
-        )}
-      </section>
-    </main>
+    <DashboardView
+      version={version}
+      iconUri={iconUri}
+      state={hostState}
+      lastGlobalError={lastError}
+      onDismissError={() => setLastError(undefined)}
+    />
   );
 }
 

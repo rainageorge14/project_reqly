@@ -45,6 +45,10 @@ export interface ExecuteRequestOptions {
   workspaceId: string;
   signal?: AbortSignal;
   /**
+   * Optional trusted catalog template path/URL supplied by host controller for history labels.
+   */
+  trustedTemplateUrl?: string;
+  /**
    * Optional CA certificates for controlled local HTTPS tests. Never weakens
    * `rejectUnauthorized` (TLS verification always remains strictly enabled).
    */
@@ -244,12 +248,15 @@ function createLoopbackSocketAgent(input: {
         return;
       }
 
-      // Upgrade verified loopback TCP socket to TLS with strict certificate verification
+      // Upgrade verified loopback TCP socket to TLS with strict certificate + hostname/IP identity verification
       const tlsSocket = tls.connect({
         socket: tcpSocket,
+        host: targetHost,
         servername,
         rejectUnauthorized: LOOPBACK_TRANSPORT_REQUIREMENTS.rejectUnauthorized,
         ca: input.trustedCa,
+        checkServerIdentity: (_host, cert) =>
+          tls.checkServerIdentity(targetHost, cert),
       });
       input.activeSockets.add(tlsSocket);
 
@@ -585,6 +592,12 @@ export class LoopbackHttpExecutor {
 
     const built = builtResult.request;
 
+    const historyUrl =
+      options.trustedTemplateUrl ?? built.sanitizedTemplateUrl;
+    const hasTrustedTemplate = Boolean(
+      options.trustedTemplateUrl || built.endpointId
+    );
+
     // 3. Require explicit per-request confirmation for state-changing HTTP methods
     if (STATE_CHANGING_METHODS.has(built.method)) {
       let confirmed = false;
@@ -602,7 +615,8 @@ export class LoopbackHttpExecutor {
         await this.tryRecordHistory(workspaceId, {
           id: requestId,
           method: built.method,
-          sanitizedTemplateUrl: built.sanitizedTemplateUrl,
+          sanitizedTemplateUrl: historyUrl,
+          hasTrustedTemplate,
           endpointId: built.endpointId,
           status: null,
           statusText: "USER_CANCELLED",
@@ -637,11 +651,12 @@ export class LoopbackHttpExecutor {
       };
     }
 
-    // 4. Resolve stored secrets strictly in extension host
+    // 4. Resolve stored secrets strictly in extension host bound to target origin/port
     const authRes = await this.deps.authResolver.resolve({
       auth: built.auth,
       customHeaders: built.enabledHeaders,
       customQueryParams: built.enabledQueryParams,
+      targetOrigin: built.url.origin,
     });
     if (!authRes.ok) {
       await this.tryRecordHistory(workspaceId, {
@@ -689,7 +704,34 @@ export class LoopbackHttpExecutor {
       dispatchHeaders["Content-Length"] = String(built.bodyBuffer.length);
     }
 
-    // 5. Revalidate final destination URL immediately before acquiring socket & dispatching
+    // 5. Revalidate workspace trust, cancellation, AND final destination URL
+    //    immediately before acquiring a concurrency slot and opening sockets
+    //    (after all asynchronous confirmation and SecretStorage waits).
+    if (!this.deps.securityContext.isWorkspaceTrusted()) {
+      return {
+        ok: false,
+        error: {
+          requestId,
+          code: "UNTRUSTED_WORKSPACE",
+          message:
+            "Workspace trust check failed immediately before network dispatch.",
+          cancelled: false,
+        },
+      };
+    }
+
+    if (signal?.aborted) {
+      return {
+        ok: false,
+        error: {
+          requestId,
+          code: "ABORTED",
+          message: "Request was cancelled before network dispatch.",
+          cancelled: true,
+        },
+      };
+    }
+
     const finalPolicyCheck = validateLoopbackUrl(dispatchUrl.toString(), {
       allowQueryAndHash: true,
     });
@@ -777,7 +819,8 @@ export class LoopbackHttpExecutor {
         await this.tryRecordHistory(workspaceId, {
           id: requestId,
           method: built.method,
-          sanitizedTemplateUrl: built.sanitizedTemplateUrl,
+          sanitizedTemplateUrl: historyUrl,
+          hasTrustedTemplate,
           endpointId: built.endpointId,
           status: result.response.status,
           statusText: result.response.statusText,
@@ -795,7 +838,8 @@ export class LoopbackHttpExecutor {
         await this.tryRecordHistory(workspaceId, {
           id: requestId,
           method: built.method,
-          sanitizedTemplateUrl: built.sanitizedTemplateUrl,
+          sanitizedTemplateUrl: historyUrl,
+          hasTrustedTemplate,
           endpointId: built.endpointId,
           status: null,
           statusText: result.error.code,
@@ -1006,7 +1050,10 @@ export class LoopbackHttpExecutor {
         res.on("end", () => {
           if (settled) return;
           const status = res.statusCode ?? 0;
-          const statusText = res.statusMessage || "";
+          const statusText = sanitizeErrorMessage(
+            res.statusMessage || "",
+            params.sensitiveValues
+          );
           const headers = normalizeResponseHeaders(res.headers);
           const rawBuffer = Buffer.concat(chunks, totalBytes);
           const formatted = formatResponsePayload(

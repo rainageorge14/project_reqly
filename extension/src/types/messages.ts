@@ -16,12 +16,29 @@ import {
 
 export type SurfaceKind = "sidebar" | "panel";
 
+export type DiscoveryPhaseStatus =
+  | "idle"
+  | "scanning"
+  | "completed"
+  | "cancelled"
+  | "failed";
+
 export interface ExtensionViewState {
+  workspaceTrusted: boolean;
+  hasWorkspace: boolean;
+  workspaceNames: string[];
+  scanStatus: DiscoveryPhaseStatus;
+  scannedFiles: number;
   baseUrl: string;
   endpoints: DiscoveredEndpoint[];
   diagnostics: DiscoveryDiagnostic[];
   selectedEndpointId?: string;
   isScanning: boolean;
+  activeRequestId?: string;
+  requestConfig: RequestConfiguration;
+  lastResponse?: HttpResponse;
+  lastResponseEndpointId?: string;
+  lastRequestError?: RequestExecutionError;
   history: RequestHistoryEntry[];
   authSecretStatuses: AuthSecretStatus[];
 }
@@ -40,7 +57,6 @@ export type WebviewToHostMessage =
       payload: {
         scopeKey: string;
         authType: "bearer" | "apiKey" | "basic";
-        value: string;
         headerName?: string;
         location?: "header" | "query";
         username?: string;
@@ -139,7 +155,11 @@ function validateSafeRequestId(value: unknown, label: string): string | null {
 }
 
 function validateSafeIdentifier(value: unknown, label: string): string | null {
-  if (typeof value !== "string" || !SAFE_ID_PATTERN.test(value)) {
+  if (
+    typeof value !== "string" ||
+    !SAFE_ID_PATTERN.test(value) ||
+    value.includes("..")
+  ) {
     return `${label} must be a valid identifier (1-${PROTOCOL_LIMITS.MAX_ID_LENGTH} chars).`;
   }
   return null;
@@ -450,18 +470,25 @@ export function validateWebviewToHostMessage(
         return { valid: false, reason: "saveAuthSecret requires a payload object." };
       }
       const p = raw.payload;
+      if (
+        "value" in p ||
+        "secret" in p ||
+        "token" in p ||
+        "password" in p ||
+        "apiKey" in p
+      ) {
+        return {
+          valid: false,
+          reason:
+            "saveAuthSecret must not contain raw credentials; use native host masked prompts.",
+        };
+      }
+
       const keyErr = validateSafeRequestId(p.scopeKey, "payload.scopeKey");
       if (keyErr) return { valid: false, reason: keyErr };
 
       if (p.authType !== "bearer" && p.authType !== "apiKey" && p.authType !== "basic") {
         return { valid: false, reason: "payload.authType must be bearer, apiKey, or basic." };
-      }
-
-      if (!isNonEmptyString(p.value, PROTOCOL_LIMITS.MAX_SECRET_LENGTH)) {
-        return {
-          valid: false,
-          reason: `payload.value must be a non-empty string <= ${PROTOCOL_LIMITS.MAX_SECRET_LENGTH} chars.`,
-        };
       }
 
       if (p.authType === "apiKey") {
@@ -499,7 +526,6 @@ export function validateWebviewToHostMessage(
           payload: {
             scopeKey: p.scopeKey as string,
             authType: p.authType,
-            value: p.value,
             headerName: typeof p.headerName === "string" ? p.headerName : undefined,
             location:
               p.location === "header" || p.location === "query"

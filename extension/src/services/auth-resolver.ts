@@ -66,16 +66,29 @@ export function computeWorkspaceScopeDigest(workspaceScopeId: string): string {
   return crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
 }
 
+export function computeOriginDigest(targetOrigin: string): string {
+  const normalized = new URL(targetOrigin).origin.toLowerCase();
+  return crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 12);
+}
+
 /**
- * Builds a workspace-scoped secret key so credentials never leak or collide across
- * unrelated workspaces or repositories.
+ * Builds a workspace- and optional origin-scoped secret key so credentials never
+ * leak or get forwarded across unrelated workspaces, origins, or localhost ports.
  */
-export function buildScopedSecretKey(workspaceScopeId: string, scopeKey: string): string {
+export function buildScopedSecretKey(
+  workspaceScopeId: string,
+  scopeKey: string,
+  targetOrigin?: string
+): string {
   const trimmed = scopeKey.trim();
   if (!SAFE_SCOPE_KEY_PATTERN.test(trimmed)) {
     throw new Error("Invalid credential scope key identifier.");
   }
   const digest = computeWorkspaceScopeDigest(workspaceScopeId);
+  if (targetOrigin) {
+    const oriDigest = computeOriginDigest(targetOrigin);
+    return `ws.${digest}.ori.${oriDigest}.${trimmed}`;
+  }
   return `ws.${digest}.${trimmed}`;
 }
 
@@ -87,7 +100,7 @@ export function sanitizeErrorMessage(
   rawMessage: string,
   extraSecrets: readonly string[] = []
 ): string {
-  let sanitized = rawMessage || "Unknown error";
+  let sanitized = (rawMessage || "Unknown error").replace(/[\r\n\0]+/g, " ");
 
   for (const secret of extraSecrets) {
     if (secret && secret.length >= 4) {
@@ -101,10 +114,22 @@ export function sanitizeErrorMessage(
     "$1 [REDACTED]"
   );
 
+  // Redact JWTs
+  sanitized = sanitized.replace(
+    /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g,
+    "[REDACTED]"
+  );
+
   // Redact URL embedded credentials (http://user:pass@host)
   sanitized = sanitized.replace(
     /(https?:\/\/)([^\s/@]+):([^\s/@]+)@/gi,
     "$1[REDACTED]@"
+  );
+
+  // Redact key-value cookie/token/secret headers or parameters
+  sanitized = sanitized.replace(
+    /\b(set-cookie2?|cookie|authorization|proxy-authorization|session(?:id)?|access[_-]?token|refresh[_-]?token|api[_-]?key|x-api-key|secret|password)\s*[:=]\s*([^\s;,]+)/gi,
+    "$1=[REDACTED]"
   );
 
   // Redact sensitive query string values
@@ -131,43 +156,79 @@ export class AuthResolver {
   }
 
   public qualifySecretKey(
-    secretKeyId: string
+    secretKeyId: string,
+    targetOrigin?: string
   ): { ok: true; key: string } | { ok: false; message: string } {
     const trimmed = secretKeyId.trim();
     if (!trimmed) {
       return { ok: false, message: "Authentication secret reference key is empty." };
     }
 
-    const expectedPrefix = `ws.${this.workspaceDigest}.`;
+    const expectedWsPrefix = `ws.${this.workspaceDigest}.`;
     if (trimmed.startsWith("ws.")) {
-      if (!trimmed.startsWith(expectedPrefix)) {
+      if (!trimmed.startsWith(expectedWsPrefix)) {
         return {
           ok: false,
           message:
             "Credential key belongs to a different workspace scope and cannot be reused.",
         };
       }
+      const afterWs = trimmed.slice(expectedWsPrefix.length);
+      if (targetOrigin) {
+        const expectedOriPrefix = `ori.${computeOriginDigest(targetOrigin)}.`;
+        if (afterWs.startsWith("ori.")) {
+          if (!afterWs.startsWith(expectedOriPrefix)) {
+            return {
+              ok: false,
+              message:
+                "Credential key is bound to a different origin/port and will not be forwarded.",
+            };
+          }
+          return { ok: true, key: trimmed };
+        }
+        return { ok: true, key: `${expectedWsPrefix}${expectedOriPrefix}${afterWs}` };
+      }
       return { ok: true, key: trimmed };
     }
 
-    return { ok: true, key: `${expectedPrefix}${trimmed}` };
+    if (targetOrigin) {
+      const oriDigest = computeOriginDigest(targetOrigin);
+      return { ok: true, key: `${expectedWsPrefix}ori.${oriDigest}.${trimmed}` };
+    }
+    return { ok: true, key: `${expectedWsPrefix}${trimmed}` };
   }
 
-  public async saveSecret(scopeKey: string, secretValue: string): Promise<void> {
+  public async saveSecret(
+    scopeKey: string,
+    secretValue: string,
+    targetOrigin?: string
+  ): Promise<void> {
     if (!secretValue || CRLF_OR_NUL_PATTERN.test(secretValue)) {
       throw new Error("Credential value cannot be empty or contain control characters.");
     }
-    const scopedKey = buildScopedSecretKey(this.workspaceScopeId, scopeKey);
+    const scopedKey = buildScopedSecretKey(
+      this.workspaceScopeId,
+      scopeKey,
+      targetOrigin
+    );
     await this.secretStore.setSecret(scopedKey, secretValue);
   }
 
-  public async deleteSecret(scopeKey: string): Promise<void> {
-    const scopedKey = buildScopedSecretKey(this.workspaceScopeId, scopeKey);
+  public async deleteSecret(scopeKey: string, targetOrigin?: string): Promise<void> {
+    const scopedKey = buildScopedSecretKey(
+      this.workspaceScopeId,
+      scopeKey,
+      targetOrigin
+    );
     await this.secretStore.deleteSecret(scopedKey);
   }
 
-  public async hasSecret(scopeKey: string): Promise<boolean> {
-    const scopedKey = buildScopedSecretKey(this.workspaceScopeId, scopeKey);
+  public async hasSecret(scopeKey: string, targetOrigin?: string): Promise<boolean> {
+    const scopedKey = buildScopedSecretKey(
+      this.workspaceScopeId,
+      scopeKey,
+      targetOrigin
+    );
     const val = await this.secretStore.getSecret(scopedKey);
     return typeof val === "string" && val.length > 0;
   }
@@ -179,6 +240,7 @@ export class AuthResolver {
       title: string;
       prompt: string;
       placeHolder?: string;
+      targetOrigin?: string;
     }
   ): Promise<boolean> {
     const entered = await promptProvider.promptForSecret({
@@ -190,7 +252,7 @@ export class AuthResolver {
     if (entered === undefined || entered.trim() === "") {
       return false;
     }
-    await this.saveSecret(options.scopeKey, entered);
+    await this.saveSecret(options.scopeKey, entered, options.targetOrigin);
     return true;
   }
 
@@ -198,8 +260,9 @@ export class AuthResolver {
     auth: AuthenticationConfiguration;
     customHeaders: ReadonlyArray<{ key: string; value: string }>;
     customQueryParams: ReadonlyArray<{ key: string; value: string }>;
+    targetOrigin?: string;
   }): Promise<AuthResolutionResult> {
-    const { auth, customHeaders, customQueryParams } = input;
+    const { auth, customHeaders, customQueryParams, targetOrigin } = input;
 
     if (auth.type === "none") {
       return {
@@ -221,7 +284,7 @@ export class AuthResolver {
         };
       }
 
-      const qualified = this.qualifySecretKey(auth.secretKeyId);
+      const qualified = this.qualifySecretKey(auth.secretKeyId, targetOrigin);
       if (!qualified.ok) {
         return { ok: false, code: "INVALID_REQUEST", message: qualified.message };
       }
@@ -278,7 +341,7 @@ export class AuthResolver {
         };
       }
 
-      const qualified = this.qualifySecretKey(auth.secretKeyId);
+      const qualified = this.qualifySecretKey(auth.secretKeyId, targetOrigin);
       if (!qualified.ok) {
         return { ok: false, code: "INVALID_REQUEST", message: qualified.message };
       }

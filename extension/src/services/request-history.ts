@@ -1,3 +1,4 @@
+import * as http from "node:http";
 import {
   HTTP_METHODS,
   HttpMethod,
@@ -10,6 +11,7 @@ import {
 
 export const REQUEST_HISTORY_SCHEMA_VERSION = 1;
 export const DEFAULT_MAX_HISTORY_ENTRIES = 100;
+export const MANUAL_REQUEST_HISTORY_LABEL = "[Manual request]";
 
 const HTTP_METHOD_SET: ReadonlySet<string> = new Set(HTTP_METHODS);
 
@@ -37,6 +39,7 @@ export interface RecordHistoryInput {
    * rather than resolved path values which may contain sensitive identifiers.
    */
   sanitizedTemplateUrl: string;
+  hasTrustedTemplate?: boolean;
   endpointId?: string;
   status: number | null;
   statusText: string;
@@ -50,22 +53,54 @@ export interface RecordHistoryInput {
 }
 
 /**
- * Strips credentials, query strings, and URL fragments so only the sanitized
- * origin and path template can ever be written to history storage.
+ * Maps numeric HTTP status codes to standard canonical RFC reason phrases so
+ * arbitrary server-controlled `statusMessage` strings can never inject secrets
+ * into persistent request history.
  */
-export function sanitizeHistoryTargetUrl(urlOrTemplate: string): string {
+export function sanitizeHistoryStatusText(
+  status: number | null,
+  rawStatusText: string
+): string {
+  if (typeof status === "number" && Number.isInteger(status)) {
+    return http.STATUS_CODES[status] || `HTTP ${status}`;
+  }
+  const safeCode = (rawStatusText || "ERROR")
+    .replace(/[^A-Z0-9_ -]/gi, "")
+    .trim()
+    .slice(0, 64);
+  return safeCode || "ERROR";
+}
+
+/**
+ * Strips credentials, query strings, and URL fragments. When no trusted
+ * catalog template exists (`hasTrustedTemplate === false`), replaces the raw
+ * manually entered path with the conservative `[Manual request]` label so
+ * path-embedded identifiers or tokens are never persisted.
+ */
+export function sanitizeHistoryTargetUrl(
+  urlOrTemplate: string,
+  hasTrustedTemplate = true
+): string {
   const trimmed = (urlOrTemplate || "").trim();
   if (!trimmed) {
-    return "http://localhost:3000/";
+    return hasTrustedTemplate
+      ? "http://localhost:3000/"
+      : `http://localhost:3000/${MANUAL_REQUEST_HISTORY_LABEL}`;
   }
 
   try {
     const parsed = new URL(trimmed);
+    if (!hasTrustedTemplate) {
+      return `${parsed.origin}/${MANUAL_REQUEST_HISTORY_LABEL}`;
+    }
     const decodedPath = parsed.pathname
       .replace(/%7B/gi, "{")
       .replace(/%7D/gi, "}");
     return `${parsed.origin}${decodedPath || "/"}`;
   } catch {
+    if (!hasTrustedTemplate) {
+      return MANUAL_REQUEST_HISTORY_LABEL;
+    }
     return trimmed
       .replace(/(https?:\/\/)([^\s/@]+):([^\s/@]+)@/gi, "$1")
       .split("?")[0]
@@ -111,10 +146,13 @@ function sanitizeStoredEntry(
     id: raw.id.slice(0, 128),
     timestamp: raw.timestamp,
     method: raw.method,
-    url: sanitizeHistoryTargetUrl(raw.url),
+    url: sanitizeHistoryTargetUrl(
+      raw.url,
+      raw.url.includes(`/${MANUAL_REQUEST_HISTORY_LABEL}`) ? false : Boolean(raw.endpointId || raw.url.includes("{"))
+    ),
     endpointId: typeof raw.endpointId === "string" ? raw.endpointId.slice(0, 256) : undefined,
     status: raw.status,
-    statusText: raw.statusText.slice(0, 128),
+    statusText: sanitizeHistoryStatusText(raw.status, raw.statusText),
     latencyMs: raw.latencyMs,
     sizeBytes: raw.sizeBytes,
     error:
@@ -213,10 +251,13 @@ export class RequestHistoryService {
         id: input.id.slice(0, 128),
         timestamp: input.timestamp ?? new Date().toISOString(),
         method: input.method,
-        url: sanitizeHistoryTargetUrl(input.sanitizedTemplateUrl),
+        url: sanitizeHistoryTargetUrl(
+          input.sanitizedTemplateUrl,
+          input.hasTrustedTemplate ?? Boolean(input.endpointId)
+        ),
         endpointId: input.endpointId,
         status: input.status,
-        statusText: (input.statusText || "").slice(0, 128),
+        statusText: sanitizeHistoryStatusText(input.status, input.statusText),
         latencyMs: input.latencyMs,
         sizeBytes: input.sizeBytes,
         error: input.error

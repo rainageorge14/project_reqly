@@ -738,6 +738,7 @@ export async function discoverWorkspaceApis(
 
     // Re-verify realpath containment right before reading file
     let statSize = 0;
+    let resolvedSafeFilePath = candidate.absolutePath;
     try {
       const realFile = await fs.realpath(candidate.absolutePath);
       if (!isPathWithinRoot(candidate.workspaceRealRoot, realFile)) {
@@ -749,6 +750,7 @@ export async function discoverWorkspaceApis(
         });
         continue;
       }
+      resolvedSafeFilePath = realFile;
       const st = await fs.lstat(realFile);
       statSize = st.size;
     } catch (err: unknown) {
@@ -794,7 +796,7 @@ export async function discoverWorkspaceApis(
 
       totalBytesRead += statSize;
       const imported = await importOpenApiFromFile({
-        filePath: candidate.absolutePath,
+        filePath: resolvedSafeFilePath,
         sourceFile: candidate.relativePosix,
         workspaceFolder: candidate.workspaceFolder,
         appRoot: candidate.appRoot,
@@ -824,7 +826,7 @@ export async function discoverWorkspaceApis(
 
       totalBytesRead += statSize;
       const parsed = await importNextJsRouteFromFile({
-        filePath: candidate.absolutePath,
+        filePath: resolvedSafeFilePath,
         sourceFile: candidate.relativePosix,
         workspaceFolder: candidate.workspaceFolder,
         classification: candidate.nextjsClassification,

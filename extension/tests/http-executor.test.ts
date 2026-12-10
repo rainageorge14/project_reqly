@@ -71,7 +71,12 @@ function derUtcTime(date: Date): Buffer {
   return derTag(0x17, Buffer.from(`${yy}${mm}${dd}${hh}${mi}${ss}Z`, "ascii"));
 }
 
-function createSelfSignedLocalhostCert(): { key: string; cert: string } {
+function createSelfSignedLocalhostCert(options?: {
+  dnsNames?: string[];
+  ipv4Addresses?: number[][];
+}): { key: string; cert: string } {
+  const dnsNames = options?.dnsNames ?? ["localhost"];
+  const ipv4Addresses = options?.ipv4Addresses ?? [[127, 0, 0, 1]];
   const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", {
     modulusLength: 2048,
   });
@@ -82,11 +87,11 @@ function createSelfSignedLocalhostCert(): { key: string; cert: string } {
     derTag(0x05, Buffer.alloc(0)) // NULL
   );
 
-  // CN=localhost
+  // CN
   const cnAttr = derSet(
     derSeq(
       derOid([0x55, 0x04, 0x03]), // 2.5.4.3 (CN)
-      derTag(0x0c, Buffer.from("localhost", "utf8"))
+      derTag(0x0c, Buffer.from(dnsNames[0] || "127.0.0.1", "utf8"))
     )
   );
   const name = derSeq(cnAttr);
@@ -95,13 +100,11 @@ function createSelfSignedLocalhostCert(): { key: string; cert: string } {
   const later = new Date(now.getTime() + 24 * 60 * 60 * 1000);
   const validity = derSeq(derUtcTime(now), derUtcTime(later));
 
-  // SubjectAltName (2.5.29.17): dNSName "localhost" (tag 0x82), iPAddress 127.0.0.1 (tag 0x87)
-  const sanValue = derOctetString(
-    derSeq(
-      derTag(0x82, Buffer.from("localhost", "ascii")),
-      derTag(0x87, Buffer.from([127, 0, 0, 1]))
-    )
-  );
+  const sanEntries: Buffer[] = [
+    ...dnsNames.map((d) => derTag(0x82, Buffer.from(d, "ascii"))),
+    ...ipv4Addresses.map((ip) => derTag(0x87, Buffer.from(ip))),
+  ];
+  const sanValue = derOctetString(derSeq(...sanEntries));
   const sanExt = derSeq(derOid([0x55, 0x1d, 0x11]), sanValue);
   const extensions = derTag(0xa3, derSeq(sanExt));
 
@@ -543,7 +546,7 @@ describe("Secure Local HTTP Executor", () => {
     });
 
     const { executor, authResolver } = createMemoryDeps();
-    await authResolver.saveSecret("tok", "top-secret-bearer");
+    await authResolver.saveSecret("tok", "top-secret-bearer", srv.url);
 
     try {
       const extRedir = await executor.execute({
@@ -656,6 +659,145 @@ describe("Secure Local HTTP Executor", () => {
     }
   });
 
+  it("rejects trusted TLS certificate issued for an unrelated hostname", async () => {
+    const wrongHostPair = createSelfSignedLocalhostCert({
+      dnsNames: ["evil.example.com"],
+      ipv4Addresses: [],
+    });
+    const wrongSrv = https.createServer(
+      { key: wrongHostPair.key, cert: wrongHostPair.cert },
+      (_req, res) => res.end("wrong")
+    );
+    await new Promise<void>((resolve) => wrongSrv.listen(0, "127.0.0.1", () => resolve()));
+
+    const { executor } = createMemoryDeps();
+    try {
+      const wrongPort = (wrongSrv.address() as net.AddressInfo).port;
+      const mismatchHostRes = await executor.execute({
+        requestId: "tls-wrong-host",
+        workspaceId: "ws-test",
+        config: makeConfig(`https://localhost:${wrongPort}`, { path: "/secure" }),
+        trustedCa: wrongHostPair.cert,
+      });
+      assert.equal(mismatchHostRes.ok, false);
+      if (!mismatchHostRes.ok) {
+        assert.equal(mismatchHostRes.error.code, "TLS_ERROR");
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        wrongSrv.close((e) => (e ? reject(e) : resolve()))
+      );
+    }
+  });
+
+  it("rejects DNS:localhost TLS certificate when connecting via IP 127.0.0.1", async () => {
+    const dnsOnlyPair = createSelfSignedLocalhostCert({
+      dnsNames: ["localhost"],
+      ipv4Addresses: [],
+    });
+    const dnsOnlySrv = https.createServer(
+      { key: dnsOnlyPair.key, cert: dnsOnlyPair.cert },
+      (_req, res) => res.end("dns-only")
+    );
+    await new Promise<void>((resolve) => dnsOnlySrv.listen(0, "127.0.0.1", () => resolve()));
+
+    const { executor } = createMemoryDeps();
+    try {
+      const dnsOnlyPort = (dnsOnlySrv.address() as net.AddressInfo).port;
+      const ipMismatchRes = await executor.execute({
+        requestId: "tls-ip-mismatch",
+        workspaceId: "ws-test",
+        config: makeConfig(`https://127.0.0.1:${dnsOnlyPort}`, { path: "/secure" }),
+        trustedCa: dnsOnlyPair.cert,
+      });
+      assert.equal(ipMismatchRes.ok, false);
+      if (!ipMismatchRes.ok) {
+        assert.equal(ipMismatchRes.error.code, "TLS_ERROR");
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        dnsOnlySrv.close((e) => (e ? reject(e) : resolve()))
+      );
+    }
+  });
+
+  it("re-verifies workspace trust immediately before dispatch after async confirmation", async () => {
+    let serverHits = 0;
+    const srv = await startHttpServer((_req, res) => {
+      serverHits += 1;
+      res.end("should-not-execute");
+    });
+
+    let trusted = true;
+    const store: SecretStore = {
+      async getSecret() {
+        return undefined;
+      },
+      async setSecret() {},
+      async deleteSecret() {},
+    };
+    const authResolver = new AuthResolver(store, "ws-trust-race");
+    const executor = new LoopbackHttpExecutor({
+      authResolver,
+      securityContext: {
+        isWorkspaceTrusted: () => trusted,
+        async confirmStateChangingRequest() {
+          // Simulate workspace trust being revoked while modal prompt was open
+          trusted = false;
+          return true;
+        },
+      },
+    });
+
+    try {
+      const res = await executor.execute({
+        requestId: "trust-after-confirm",
+        workspaceId: "ws-trust-race",
+        config: makeConfig(srv.url, {
+          method: "POST",
+          bodyContentType: "application/json",
+          body: '{"a":1}',
+        }),
+      });
+      assert.equal(res.ok, false);
+      if (!res.ok) {
+        assert.equal(res.error.code, "UNTRUSTED_WORKSPACE");
+      }
+      assert.equal(serverHits, 0);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("prevents server-controlled status messages from persisting secrets in history", async () => {
+    const srv = await startHttpServer((_req, res) => {
+      res.writeHead(401, "Unauthorized Bearer secretTok123 cookie=sess_xyz", {
+        "Content-Type": "text/plain",
+      });
+      res.end("denied");
+    });
+
+    const { executor, historyService } = createMemoryDeps();
+    try {
+      const res = await executor.execute({
+        requestId: "srv-status-leak",
+        workspaceId: "ws-test",
+        config: makeConfig(srv.url, { path: "/api/secret/item-42" }),
+      });
+      assert.equal(res.ok, true);
+
+      const entries = await historyService.loadHistory("ws-test");
+      assert.equal(entries.length, 1);
+      assert.equal(entries[0].status, 401);
+      assert.equal(entries[0].statusText, "Unauthorized");
+      assert.equal(entries[0].statusText.includes("secretTok123"), false);
+      assert.equal(entries[0].statusText.includes("sess_xyz"), false);
+      assert.equal(entries[0].url.endsWith("/[Manual request]"), true);
+    } finally {
+      await srv.close();
+    }
+  });
+
   it("enforces concurrency limit (max 3) and injects host-only auth without saving secrets in history", async () => {
     const activeResponses: http.ServerResponse[] = [];
     const seenHeaders: Array<http.IncomingHttpHeaders> = [];
@@ -673,7 +815,7 @@ describe("Secure Local HTTP Executor", () => {
     const { executor, authResolver, historyService, files } = createMemoryDeps({
       maxConcurrentRequests: 3,
     });
-    await authResolver.saveSecret("apiTok", "top-secret-header-value-888");
+    await authResolver.saveSecret("apiTok", "top-secret-header-value-888", srv.url);
 
     try {
       // Launch 3 slow concurrent requests filling concurrency slots

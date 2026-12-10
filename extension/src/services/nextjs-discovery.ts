@@ -9,6 +9,7 @@ import {
   RequestParameter,
 } from "../types/api";
 import { DiscoveryFileSystem, nodeDiscoveryFileSystem } from "./discovery-fs";
+import { buildDeterministicEndpointId } from "./endpoint-id";
 
 export const NEXTJS_MAX_ROUTE_FILE_BYTES = 512 * 1024; // 512 KB
 
@@ -641,7 +642,13 @@ export function parseNextJsRouteContent(input: {
     }
 
     endpoints.push({
-      id: `${input.workspaceFolder}::nextjs:${classification.appRoot}::${method}::${classification.apiPath}`,
+      id: buildDeterministicEndpointId({
+        workspaceFolder: input.workspaceFolder,
+        appRoot: classification.appRoot,
+        source: "nextjs-app-router",
+        method,
+        path: classification.apiPath,
+      }),
       workspaceFolder: input.workspaceFolder,
       method,
       path: classification.apiPath,

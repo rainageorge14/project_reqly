@@ -12,6 +12,7 @@ import {
   RequestParameter,
 } from "../types/api";
 import { DiscoveryFileSystem, nodeDiscoveryFileSystem } from "./discovery-fs";
+import { buildDeterministicEndpointId } from "./endpoint-id";
 import { resolveOpenApiServerUrl } from "./loopback-policy";
 
 export const OPENAPI_MAX_SIZE_BYTES = MAX_SPEC_SIZE_BYTES; // 5 MB
@@ -400,7 +401,14 @@ export function parseOpenApiSpecificationContent(input: {
     const exampleJson = formatExampleJson(ep);
 
     return {
-      id: `${input.workspaceFolder}::${specId}::${method}::${ep.path}`,
+      id: buildDeterministicEndpointId({
+        workspaceFolder: input.workspaceFolder,
+        appRoot: input.appRoot,
+        source: "openapi",
+        specId,
+        method,
+        path: ep.path,
+      }),
       workspaceFolder: input.workspaceFolder,
       specId,
       method,

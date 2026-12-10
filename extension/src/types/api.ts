@@ -110,6 +110,7 @@ export interface AuthSecretStatus {
   scopeKey: string;
   type: AuthenticationConfiguration["type"];
   hasSecret: boolean;
+  targetOrigin?: string;
   headerName?: string;
   location?: "header" | "query";
   username?: string;

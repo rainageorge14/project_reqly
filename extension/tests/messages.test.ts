@@ -42,7 +42,6 @@ test("Message Protocol — accepts all valid WebviewToHostMessage variants", () 
       payload: {
         scopeKey: "default-bearer",
         authType: "bearer",
-        value: "tok_test_12345",
       },
     },
     {
@@ -50,7 +49,6 @@ test("Message Protocol — accepts all valid WebviewToHostMessage variants", () 
       payload: {
         scopeKey: "default-apikey",
         authType: "apiKey",
-        value: "key_12345",
         headerName: "X-API-Key",
         location: "header",
       },
@@ -60,7 +58,6 @@ test("Message Protocol — accepts all valid WebviewToHostMessage variants", () 
       payload: {
         scopeKey: "default-basic",
         authType: "basic",
-        value: "pass123",
         username: "dev",
       },
     },
@@ -115,10 +112,10 @@ test("Message Protocol — rejects missing required fields", () => {
     { type: "selectEndpoint", payload: {} },
     { type: "executeRequest", payload: { requestId: "req-1" } },
     { type: "cancelRequest", payload: {} },
-    { type: "saveAuthSecret", payload: { scopeKey: "k", authType: "apiKey", value: "v" } },
+    { type: "saveAuthSecret", payload: { scopeKey: "k", authType: "apiKey" } },
     {
       type: "saveAuthSecret",
-      payload: { scopeKey: "k", authType: "basic", value: "v" },
+      payload: { scopeKey: "k", authType: "basic" },
     },
   ]) {
     const res = validateWebviewToHostMessage(raw);
@@ -227,5 +224,23 @@ test("Message Protocol — rejects malformed nested structures and invalid reque
       payload: { requestId: badId },
     });
     assert.equal(res.valid, false, `Expected rejection for bad requestId ${badId}`);
+  }
+});
+
+test("Message Protocol — rejects raw credentials in saveAuthSecret payloads", () => {
+  for (const field of ["value", "secret", "token", "password", "apiKey"] as const) {
+    const res = validateWebviewToHostMessage({
+      type: "saveAuthSecret",
+      payload: {
+        scopeKey: "default-bearer",
+        authType: "bearer",
+        [field]: "raw-secret-from-webview",
+      },
+    });
+    assert.equal(
+      res.valid,
+      false,
+      `Expected saveAuthSecret with raw field "${field}" to be rejected`
+    );
   }
 });
