@@ -50,6 +50,7 @@ export type SecurityEvidenceCode =
   | "AUTH_NOT_FOUND_404"
   | "AUTH_SERVER_ERROR_5XX"
   | "PUBLIC_ENDPOINT_NO_AUTH_REQUIRED"
+  | "UNKNOWN_AUTH_REQUIREMENT"
   | "UNSUPPORTED_AUTH_SCHEME"
   | "COMBINED_AUTH_UNSUPPORTED"
   | "DUAL_IDENTITY_CONFIG_MISSING"
@@ -136,6 +137,10 @@ export interface SecurityCheckPlan {
   plannedAt: string;
   workspaceFolder: string;
   targetOrigin: string;
+  candidateChecks: number;
+  candidateApplicableChecks: number;
+  omittedDueToLimits: number;
+  omittedApplicableChecks: number;
   checks: PlannedSecurityCheck[];
   planTruncated: boolean;
   diagnostics: SecurityScanDiagnostic[];
@@ -193,11 +198,16 @@ export interface SecurityScanDiagnostic {
 }
 
 export interface SecurityScanCounts {
+  candidateChecks: number;
   planned: number;
+  omittedDueToLimits: number;
   applicable: number;
   executed: number;
+  conclusive: number;
   passed: number;
   findings: number;
+  checksWithFindings: number;
+  uniqueFindings: number;
   inconclusive: number;
   untested: number;
   skipped: number;
@@ -229,12 +239,191 @@ export interface SecurityScanSummary {
   allowMutatingMethods: boolean;
   planTruncated: boolean;
   budgetTruncated: boolean;
+  scopeUnknown?: boolean;
   httpRequestsUsed: number;
   httpRequestBudget: number;
   counts: SecurityScanCounts;
   results: SecurityCheckExecutionResult[];
   findings: SecurityFinding[];
   diagnostics: SecurityScanDiagnostic[];
+}
+
+// ============================================================================
+// Phase 3E: Coverage, Conservative Scoring & Sanitized Security Storage
+// ============================================================================
+
+export type SecurityScoreStatus =
+  | "unscanned"
+  | "insufficient-evidence"
+  | "partial"
+  | "scored";
+
+export type SecurityScoreWithholdingReason =
+  | "UNSCANNED"
+  | "NO_APPLICABLE_CHECKS"
+  | "NO_CONCLUSIVE_CHECKS"
+  | "COVERAGE_BELOW_THRESHOLD"
+  | "MIN_CONCLUSIVE_CHECKS_NOT_MET"
+  | "UNKNOWN_CANDIDATE_SCOPE"
+  | "SCAN_TRUNCATED"
+  | "SCAN_CANCELLED"
+  | "SCAN_FAILED_OR_INCOMPLETE"
+  | "INCOMPLETE_PERSISTED_FINDINGS";
+
+export interface SecurityCategoryCoverage {
+  category: SecurityCheckCategory;
+  candidateChecks: number;
+  plannedChecks: number;
+  omittedDueToLimits: number;
+  applicableChecks: number;
+  attemptedChecks: number;
+  conclusiveChecks: number;
+  passedChecks: number;
+  checksWithFindings: number;
+  inconclusiveChecks: number;
+  untestedChecks: number;
+  skippedChecks: number;
+  cancelledChecks: number;
+  notApplicableChecks: number;
+  errorChecks: number;
+  conclusiveCoveragePercent: number | null;
+  attemptedCoveragePercent: number | null;
+}
+
+export interface SecurityCoverageSummary {
+  candidateChecks: number;
+  plannedChecks: number;
+  omittedDueToLimits: number;
+  applicableChecks: number;
+  attemptedChecks: number;
+  conclusiveChecks: number;
+  passedChecks: number;
+  checksWithFindings: number;
+  uniqueFindingsCount: number;
+  inconclusiveChecks: number;
+  untestedChecks: number;
+  skippedChecks: number;
+  cancelledChecks: number;
+  notApplicableChecks: number;
+  errorChecks: number;
+  conclusiveCoveragePercent: number | null;
+  attemptedCoveragePercent: number | null;
+  partialCoverage: boolean;
+  scopeUnknown: boolean;
+  untestedCategories: SecurityCheckCategory[];
+  byCategory: Record<SecurityCheckCategory, SecurityCategoryCoverage>;
+}
+
+export interface SecurityScoringPolicy {
+  version: string;
+  coverageThresholdPercent: number;
+  minConclusiveChecks: number;
+  confirmedDeductions: Record<SecuritySeverity, number>;
+  suspectedDeductions: Record<SecuritySeverity, number>;
+}
+
+export interface SecurityScoreDeduction {
+  findingId: string;
+  checkId: SecurityCheckId;
+  category: SecurityCheckCategory;
+  evidenceCode: SecurityEvidenceCode;
+  severity: SecuritySeverity;
+  confidence: SecurityConfidence;
+  classification: "confirmed-weakness" | "suspected-weakness" | "contextual-observation" | "informational";
+  pointsDeducted: number;
+  reason: string;
+}
+
+export interface SecurityScoreSummary {
+  policyVersion: string;
+  status: SecurityScoreStatus;
+  score: number | null;
+  scoreLabel: string;
+  isObservedLocalScore: true;
+  coverage: SecurityCoverageSummary;
+  uniqueFindingCount: number;
+  deductions: SecurityScoreDeduction[];
+  totalPointsDeducted: number;
+  untestedCategories: SecurityCheckCategory[];
+  withholdingReasons: SecurityScoreWithholdingReason[];
+  scanScope?: SecurityScanSummary["scope"];
+  targetOrigin?: string;
+  scanTimestamp?: string;
+  limitations: string[];
+}
+
+export interface PersistedSecurityObservation {
+  code: SecurityEvidenceCode;
+  count: number;
+}
+
+export interface PersistedSecurityFinding {
+  findingId: string;
+  endpointId: string;
+  endpointPath: string;
+  method: HttpMethod;
+  checkId: SecurityCheckId;
+  category: SecurityCheckCategory;
+  outcome: "finding";
+  severity: SecuritySeverity;
+  confidence: SecurityConfidence;
+  evidenceCode: SecurityEvidenceCode;
+  observations: PersistedSecurityObservation[];
+  httpStatus: number | null;
+  explanationTemplateId: SecurityEvidenceCode;
+  recommendationTemplateId: SecurityEvidenceCode;
+  timestamp: string;
+}
+
+export interface PersistedSecurityCheckRecord {
+  planId: string;
+  checkId: SecurityCheckId;
+  category: SecurityCheckCategory;
+  endpointId: string;
+  method: HttpMethod;
+  pathTemplate: string;
+  outcome: SecurityCheckOutcome;
+  executedNetworkRequest: boolean;
+  conclusive: boolean;
+  severity?: SecuritySeverity;
+  confidence?: SecurityConfidence;
+  evidenceCodes: SecurityEvidenceCode[];
+  httpStatus: number | null;
+  transportErrorCode?: RequestExecutionErrorCode;
+  durationMs: number;
+}
+
+export interface PersistedSecurityScanRecord {
+  schemaVersion: number;
+  scanId: string;
+  scope: SecurityScanSummary["scope"];
+  workspaceId: string;
+  workspaceFolder: string;
+  targetOrigin: string;
+  status: SecurityScanSummary["status"];
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  allowMutatingMethods: boolean;
+  planTruncated: boolean;
+  budgetTruncated: boolean;
+  findingsTruncated: boolean;
+  checkResultsTruncated: boolean;
+  scopeUnknown: boolean;
+  httpRequestsUsed: number;
+  httpRequestBudget: number;
+  counts: SecurityScanCounts;
+  scoreSummary: SecurityScoreSummary;
+  diagnosticCodes: Array<SecurityScanDiagnostic["code"]>;
+  results: PersistedSecurityCheckRecord[];
+  findings: PersistedSecurityFinding[];
+  stale?: boolean;
+}
+
+export interface PersistedSecurityStorageState {
+  schemaVersion: number;
+  workspaceId: string;
+  scans: PersistedSecurityScanRecord[];
 }
 
 export interface SecurityScanOptions {

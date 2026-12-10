@@ -146,6 +146,7 @@ function isAuthRequiredForEndpoint(
   options: SecurityScanOptions
 ): {
   required: boolean;
+  unknownRequirement: boolean;
   reason: string;
   unsupportedOnly: boolean;
   combinedOnly: boolean;
@@ -154,6 +155,7 @@ function isAuthRequiredForEndpoint(
   if (userPolicy === "public") {
     return {
       required: false,
+      unknownRequirement: false,
       reason: "Endpoint explicitly marked public by user policy.",
       unsupportedOnly: false,
       combinedOnly: false,
@@ -168,18 +170,32 @@ function isAuthRequiredForEndpoint(
       alts.length > 0 && !alts.some((g) => g.length === 1 && isSupportedAuthScheme(g[0]));
     return {
       required: true,
+      unknownRequirement: false,
       reason: "Authentication enforcement explicitly configured as required.",
       unsupportedOnly: !combinedOnly && unsupportedOnly,
       combinedOnly,
     };
   }
 
+  // Inferred source-code endpoints without OpenAPI contracts have UNKNOWN auth requirements — never assume public
+  if (!contract && endpoint.confidence === "inferred") {
+    return {
+      required: false,
+      unknownRequirement: true,
+      reason:
+        "Inferred source-code endpoint has unknown authentication requirements; mark auth policy explicitly rather than assuming public.",
+      unsupportedOnly: false,
+      combinedOnly: false,
+    };
+  }
+
   if (!contract || contract.securityExplicitlyPublic || !contract.securityRequired) {
     return {
       required: false,
+      unknownRequirement: false,
       reason: contract?.securityExplicitlyPublic
         ? "OpenAPI operation allows unauthenticated access (security: [] or anonymous {} alternative)."
-        : "Endpoint does not declare mandatory OpenAPI security.",
+        : "OpenAPI operation does not declare mandatory authentication.",
       unsupportedOnly: false,
       combinedOnly: false,
     };
@@ -192,6 +208,7 @@ function isAuthRequiredForEndpoint(
   );
   return {
     required: true,
+    unknownRequirement: false,
     reason: "OpenAPI operation declares required security.",
     unsupportedOnly: !combinedOnly && !anySingleSupported && alts.length > 0,
     combinedOnly,
@@ -241,13 +258,24 @@ export function planSecurityChecks(
   const checks: PlannedSecurityCheck[] = [];
   const diagnostics: SecurityScanDiagnostic[] = [];
   let planTruncated = false;
+  let candidateChecks = 0;
+  let candidateApplicableChecks = 0;
+  let plannedApplicableChecks = 0;
 
   const pushCheck = (check: PlannedSecurityCheck): boolean => {
+    candidateChecks += 1;
+    const isApplicableToDenominator = check.applicability !== "not-applicable";
+    if (isApplicableToDenominator) {
+      candidateApplicableChecks += 1;
+    }
     if (checks.length >= maxChecks) {
       planTruncated = true;
       return false;
     }
     checks.push(check);
+    if (isApplicableToDenominator) {
+      plannedApplicableChecks += 1;
+    }
     return true;
   };
 
@@ -255,7 +283,6 @@ export function planSecurityChecks(
   let authzUntestedCount = 0;
 
   for (const endpoint of sortedEndpoints) {
-    if (planTruncated) break;
     const mutating = STATE_CHANGING_METHODS.has(endpoint.method);
 
     if (endpoint.confidence === "inferred") {
@@ -287,6 +314,23 @@ export function planSecurityChecks(
         checkId: "auth.missing-credentials" | "auth.invalid-credentials",
         tc: GeneratedTestCase | undefined
       ): void => {
+        if (authReq.unknownRequirement) {
+          pushCheck({
+            planId: buildPlanId(endpoint.id, checkId),
+            checkId,
+            category: "authentication",
+            endpointId: endpoint.id,
+            workspaceFolder: endpoint.workspaceFolder,
+            method: endpoint.method,
+            pathTemplate: endpoint.path,
+            mutatingMethod: mutating,
+            applicability: "untested",
+            applicabilityReason: authReq.reason,
+            evidenceCodeIfStatic: "UNKNOWN_AUTH_REQUIREMENT",
+            endpointRef: endpoint,
+          });
+          return;
+        }
         if (!authReq.required) {
           pushCheck({
             planId: buildPlanId(endpoint.id, checkId),
@@ -414,7 +458,23 @@ export function planSecurityChecks(
       const hasAccessPolicy = Boolean(dual?.expectedAccessPolicy?.[endpoint.id]);
 
       const authzReq = isAuthRequiredForEndpoint(endpoint, options);
-      if (!authzReq.required) {
+      if (authzReq.unknownRequirement) {
+        authzUntestedCount += 1;
+        pushCheck({
+          planId: buildPlanId(endpoint.id, "authz.dual-identity-boundary"),
+          checkId: "authz.dual-identity-boundary",
+          category: "authorization",
+          endpointId: endpoint.id,
+          workspaceFolder: endpoint.workspaceFolder,
+          method: endpoint.method,
+          pathTemplate: endpoint.path,
+          mutatingMethod: mutating,
+          applicability: "untested",
+          applicabilityReason: authzReq.reason,
+          evidenceCodeIfStatic: "UNKNOWN_AUTH_REQUIREMENT",
+          endpointRef: endpoint,
+        });
+      } else if (!authzReq.required) {
         pushCheck({
           planId: buildPlanId(endpoint.id, "authz.dual-identity-boundary"),
           checkId: "authz.dual-identity-boundary",
@@ -731,10 +791,20 @@ export function planSecurityChecks(
     });
   }
 
+  const omittedDueToLimits = Math.max(0, candidateChecks - checks.length);
+  const omittedApplicableChecks = Math.max(
+    0,
+    candidateApplicableChecks - plannedApplicableChecks
+  );
+
   return {
     plannedAt: new Date().toISOString(),
     workspaceFolder: options.workspaceFolder,
     targetOrigin,
+    candidateChecks,
+    candidateApplicableChecks,
+    omittedDueToLimits,
+    omittedApplicableChecks,
     checks,
     planTruncated,
     diagnostics,
@@ -1234,7 +1304,7 @@ export function evaluateErrorDisclosureResponse(params: {
       pathTemplate: check.pathTemplate,
       outcome: "finding",
       executedNetworkRequest,
-      conclusive: true,
+      conclusive: finding.confidence !== "suspected",
       severity: finding.severity,
       confidence: finding.confidence,
       evidenceCodes: observations.map((o) => o.code),

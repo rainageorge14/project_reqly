@@ -11,6 +11,7 @@ import {
 import {
   PlannedSecurityCheck,
   SecurityCheckExecutionResult,
+  SecurityCheckPlan,
   SecurityFinding,
   SecurityScanCounts,
   SecurityScanDiagnostic,
@@ -243,22 +244,21 @@ function buildTransportErrorResult(
 }
 
 function reconcileCounts(
-  plannedChecks: PlannedSecurityCheck[],
-  resultsByIndex: Array<SecurityCheckExecutionResult | undefined>
+  plan: SecurityCheckPlan,
+  resultsByIndex: Array<SecurityCheckExecutionResult | undefined>,
+  uniqueFindingsCount: number
 ): SecurityScanCounts {
-  const counts: SecurityScanCounts = {
-    planned: plannedChecks.length,
-    applicable: plannedChecks.filter((c) => c.applicability === "applicable").length,
-    executed: 0,
-    passed: 0,
-    findings: 0,
-    inconclusive: 0,
-    untested: 0,
-    skipped: 0,
-    notApplicable: 0,
-    cancelled: 0,
-    errors: 0,
-  };
+  const plannedChecks = plan.checks;
+  let passed = 0;
+  let checksWithFindings = 0;
+  let inconclusive = 0;
+  let untested = 0;
+  let skipped = 0;
+  let notApplicable = 0;
+  let cancelled = 0;
+  let errors = 0;
+  let executed = 0;
+  let conclusive = 0;
 
   for (const r of resultsByIndex) {
     if (!r) continue;
@@ -269,19 +269,50 @@ function reconcileCounts(
       r.outcome === "inconclusive" ||
       r.outcome === "error"
     ) {
-      counts.executed += 1;
+      executed += 1;
     }
-    if (r.outcome === "passed") counts.passed += 1;
-    else if (r.outcome === "finding") counts.findings += 1;
-    else if (r.outcome === "inconclusive") counts.inconclusive += 1;
-    else if (r.outcome === "untested") counts.untested += 1;
-    else if (r.outcome === "skipped") counts.skipped += 1;
-    else if (r.outcome === "not-applicable") counts.notApplicable += 1;
-    else if (r.outcome === "cancelled") counts.cancelled += 1;
-    else if (r.outcome === "error") counts.errors += 1;
+    if (
+      r.conclusive &&
+      r.outcome !== "not-applicable" &&
+      r.outcome !== "skipped" &&
+      r.outcome !== "untested" &&
+      r.outcome !== "cancelled" &&
+      r.outcome !== "error" &&
+      r.confidence !== "suspected"
+    ) {
+      conclusive += 1;
+    }
+
+    if (r.outcome === "passed") passed += 1;
+    else if (r.outcome === "finding") checksWithFindings += 1;
+    else if (r.outcome === "inconclusive") inconclusive += 1;
+    else if (r.outcome === "untested") untested += 1;
+    else if (r.outcome === "skipped") skipped += 1;
+    else if (r.outcome === "not-applicable") notApplicable += 1;
+    else if (r.outcome === "cancelled") cancelled += 1;
+    else if (r.outcome === "error") errors += 1;
   }
 
-  return counts;
+  return {
+    candidateChecks: plan.candidateChecks,
+    planned: plannedChecks.length,
+    omittedDueToLimits: plan.omittedDueToLimits,
+    applicable:
+      Math.max(0, plannedChecks.length - notApplicable) +
+      plan.omittedApplicableChecks,
+    executed,
+    conclusive,
+    passed,
+    findings: checksWithFindings,
+    checksWithFindings,
+    uniqueFindings: uniqueFindingsCount,
+    inconclusive,
+    untested,
+    skipped,
+    notApplicable,
+    cancelled,
+    errors,
+  };
 }
 
 /**
@@ -339,11 +370,16 @@ export class SecurityScanRunner {
         httpRequestsUsed: 0,
         httpRequestBudget,
         counts: {
+          candidateChecks: 0,
           planned: 0,
+          omittedDueToLimits: 0,
           applicable: 0,
           executed: 0,
+          conclusive: 0,
           passed: 0,
           findings: 0,
+          checksWithFindings: 0,
+          uniqueFindings: 0,
           inconclusive: 0,
           untested: 0,
           skipped: 0,
@@ -432,7 +468,7 @@ export class SecurityScanRunner {
                 }
               : buildStaticCheckResult(check);
         }
-        const counts = reconcileCounts(plannedChecks, resultsByIndex);
+        const counts = reconcileCounts(plan, resultsByIndex, 0);
         return {
           scanId,
           scope: params.options.scope,
@@ -447,6 +483,7 @@ export class SecurityScanRunner {
           allowMutatingMethods: Boolean(params.options.allowMutatingMethods),
           planTruncated: plan.planTruncated,
           budgetTruncated: false,
+          scopeUnknown: params.endpoints.length === 0 || plan.planTruncated,
           httpRequestsUsed: 0,
           httpRequestBudget,
           counts,
@@ -473,7 +510,7 @@ export class SecurityScanRunner {
                 }
               : buildStaticCheckResult(check);
         }
-        const counts = reconcileCounts(plannedChecks, resultsByIndex);
+        const counts = reconcileCounts(plan, resultsByIndex, 0);
         return {
           scanId,
           scope: params.options.scope,
@@ -488,6 +525,7 @@ export class SecurityScanRunner {
           allowMutatingMethods: Boolean(params.options.allowMutatingMethods),
           planTruncated: plan.planTruncated,
           budgetTruncated: false,
+          scopeUnknown: true,
           httpRequestsUsed: 0,
           httpRequestBudget,
           counts,
@@ -515,7 +553,11 @@ export class SecurityScanRunner {
         current?: PlannedSecurityCheck
       ): void => {
         if (!params.options.onProgress) return;
-        const counts = reconcileCounts(plannedChecks, resultsByIndex);
+        const counts = reconcileCounts(
+          plan,
+          resultsByIndex,
+          deduplicateFindings(collectedFindings).length
+        );
         params.options.onProgress({
           scanId,
           status,
@@ -1042,8 +1084,20 @@ export class SecurityScanRunner {
       const finalResults = resultsByIndex.filter(
         (r): r is SecurityCheckExecutionResult => Boolean(r)
       );
-      const counts = reconcileCounts(plannedChecks, resultsByIndex);
       const deduplicatedFindings = deduplicateFindings(collectedFindings);
+      const counts = reconcileCounts(
+        plan,
+        resultsByIndex,
+        deduplicatedFindings.length
+      );
+      const scopedEndpoints = params.endpoints.filter(
+        (e) => e.workspaceFolder === params.options.workspaceFolder
+      );
+      const scopeUnknown =
+        scopedEndpoints.length === 0 ||
+        plan.planTruncated ||
+        budgetTruncated ||
+        scopedEndpoints.every((e) => !e.openapiContract && e.confidence === "inferred");
 
       const finalStatus: SecurityScanSummary["status"] = scanAbortController.signal.aborted
         ? "cancelled"
@@ -1067,6 +1121,7 @@ export class SecurityScanRunner {
         allowMutatingMethods: Boolean(params.options.allowMutatingMethods),
         planTruncated: plan.planTruncated,
         budgetTruncated,
+        scopeUnknown,
         httpRequestsUsed,
         httpRequestBudget,
         counts,

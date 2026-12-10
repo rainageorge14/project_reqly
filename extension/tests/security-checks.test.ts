@@ -412,4 +412,64 @@ describe("Security Checks Planner & Evaluators (Phase 3D)", () => {
       sensitiveHtmlWeak.findings.some((f) => f.evidenceCode === "SENSITIVE_CACHE_CONTROL_WEAK")
     );
   });
+
+  it("marks authentication untested for inferred Next.js routes, tracks candidate/omitted counts on plan truncation, and keeps suspected error findings non-conclusive (Phase 3E)", () => {
+    const inferredRoute: DiscoveredEndpoint = {
+      id: "ep_GET_inferred_001",
+      workspaceFolder: "/workspace/api",
+      method: "GET",
+      path: "/api/internal/report",
+      primarySource: "nextjs-app-router",
+      confidence: "inferred",
+      runtimeVerified: false,
+      sources: [
+        {
+          source: "nextjs-app-router",
+          confidence: "inferred",
+          workspaceFolder: "/workspace/api",
+          sourceFile: "/workspace/api/app/api/internal/report/route.ts",
+        },
+      ],
+      tags: [],
+      parameters: [],
+    };
+
+    const inferredPlan = planSecurityChecks([inferredRoute], baseOptions());
+    const authCheck = inferredPlan.checks.find((c) => c.checkId === "auth.missing-credentials");
+    assert.equal(authCheck?.applicability, "untested");
+    assert.equal(authCheck?.evidenceCodeIfStatic, "UNKNOWN_AUTH_REQUIREMENT");
+
+    const truncatedPlan = planSecurityChecks(
+      [inferredRoute],
+      baseOptions({ maxPlannedChecks: 2 })
+    );
+    assert.equal(truncatedPlan.planTruncated, true);
+    assert.equal(truncatedPlan.checks.length, 2);
+    assert.ok(truncatedPlan.candidateChecks >= 7);
+    assert.equal(
+      truncatedPlan.omittedDueToLimits,
+      truncatedPlan.candidateChecks - truncatedPlan.checks.length
+    );
+
+    // Suspected DB error finding must NOT mark conclusive: true
+    const dbErr = evaluateErrorDisclosureResponse({
+      check: {
+        planId: "secp_err_db",
+        checkId: "error.sensitive-disclosure",
+        category: "error-disclosure",
+        endpointId: "ep_err",
+        workspaceFolder: "/workspace/api",
+        method: "GET",
+        pathTemplate: "/api/crash",
+        mutatingMethod: false,
+        applicability: "applicable",
+        applicabilityReason: "Error disclosure check",
+      },
+      responses: [makeHttpResponse({ status: 500, bodyText: "PrismaClientKnownRequestError: fail" })],
+      executedNetworkRequest: false,
+      durationMs: 2,
+    });
+    assert.equal(dbErr.findings[0].confidence, "suspected");
+    assert.equal(dbErr.result.conclusive, false);
+  });
 });
