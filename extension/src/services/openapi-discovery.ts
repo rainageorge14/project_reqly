@@ -6,9 +6,16 @@ import {
   parseRawSpec,
 } from "../../../lib/openapi";
 import {
+  CompactOpenApiSchema,
   DiscoveredEndpoint,
   DiscoveryDiagnostic,
   HttpMethod,
+  OpenApiOperationContract,
+  OpenApiParameterContract,
+  OpenApiRequestBodyContract,
+  OpenApiResponseContract,
+  OpenApiSchemaPrimitiveType,
+  OpenApiSecuritySchemeRef,
   RequestParameter,
 } from "../types/api";
 import { DiscoveryFileSystem, nodeDiscoveryFileSystem } from "./discovery-fs";
@@ -20,6 +27,15 @@ export const OPENAPI_MAX_NESTING_DEPTH = 48;
 export const OPENAPI_MAX_ALIASES = 50;
 export const OPENAPI_MAX_REF_NODES = 1500;
 export const OPENAPI_MAX_NORMALIZED_ENDPOINTS = 500;
+export const OPENAPI_CONTRACT_MAX_DEPTH = 16;
+export const OPENAPI_CONTRACT_MAX_SCHEMA_NODES = 128;
+export const OPENAPI_CONTRACT_MAX_PROPERTIES = 32;
+export const OPENAPI_CONTRACT_MAX_ENUM_VALUES = 20;
+export const OPENAPI_CONTRACT_MAX_STRING_LENGTH = 256;
+export const OPENAPI_CONTRACT_MAX_PARAMS = 40;
+export const OPENAPI_CONTRACT_MAX_RESPONSES = 12;
+export const OPENAPI_CONTRACT_MAX_MEDIA_TYPES = 8;
+export const OPENAPI_CONTRACT_MAX_BYTES = 16 * 1024;
 
 export interface DeclaredOpenApiServer {
   url: string;
@@ -314,6 +330,541 @@ function isSpecNotSupportedCode(code: string): boolean {
   );
 }
 
+const SUPPORTED_SCHEMA_TYPES = new Set<OpenApiSchemaPrimitiveType>([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "object",
+  "array",
+  "null",
+]);
+
+const UNSUPPORTED_SCHEMA_KEYWORDS = [
+  "allOf",
+  "oneOf",
+  "anyOf",
+  "not",
+  "patternProperties",
+  "$defs",
+  "definitions",
+  "$ref",
+  "pattern",
+  "multipleOf",
+  "uniqueItems",
+  "discriminator",
+  "if",
+  "then",
+  "else",
+  "dependentRequired",
+  "dependentSchemas",
+] as const;
+
+interface SchemaExtractionState {
+  nodeCount: number;
+  truncated: boolean;
+  warnings: Set<string>;
+}
+
+function boundPrimitiveValue(
+  value: unknown,
+  depth = 0
+): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    return value.length > OPENAPI_CONTRACT_MAX_STRING_LENGTH
+      ? value.slice(0, OPENAPI_CONTRACT_MAX_STRING_LENGTH)
+      : value;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (depth >= 4) {
+    return undefined;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, OPENAPI_CONTRACT_MAX_ENUM_VALUES)
+      .map((item) => boundPrimitiveValue(item, depth + 1))
+      .filter((item) => item !== undefined);
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    const entries = Object.entries(value as Record<string, unknown>).slice(
+      0,
+      OPENAPI_CONTRACT_MAX_PROPERTIES
+    );
+    for (const [k, v] of entries) {
+      const bounded = boundPrimitiveValue(v, depth + 1);
+      if (bounded !== undefined) {
+        out[k] = bounded;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function compactOpenApiSchema(
+  rawSchema: unknown,
+  state: SchemaExtractionState,
+  depth = 0
+): CompactOpenApiSchema | undefined {
+  if (!rawSchema || typeof rawSchema !== "object" || Array.isArray(rawSchema)) {
+    return undefined;
+  }
+
+  const record = rawSchema as Record<string, unknown>;
+  if (record._circular === true) {
+    state.truncated = true;
+    state.warnings.add("Circular schema reference encountered and truncated.");
+    return {
+      type:
+        typeof record.type === "string" &&
+        SUPPORTED_SCHEMA_TYPES.has(record.type as OpenApiSchemaPrimitiveType)
+          ? (record.type as OpenApiSchemaPrimitiveType)
+          : undefined,
+      unsupportedKeywords: ["$circular"],
+      truncated: true,
+    };
+  }
+
+  if (depth >= OPENAPI_CONTRACT_MAX_DEPTH) {
+    state.truncated = true;
+    state.warnings.add(
+      `Schema nesting exceeded max depth (${OPENAPI_CONTRACT_MAX_DEPTH}) and was truncated.`
+    );
+    return { truncated: true };
+  }
+
+  if (state.nodeCount >= OPENAPI_CONTRACT_MAX_SCHEMA_NODES) {
+    state.truncated = true;
+    state.warnings.add(
+      `Schema node count exceeded limit (${OPENAPI_CONTRACT_MAX_SCHEMA_NODES}) and was truncated.`
+    );
+    return { truncated: true };
+  }
+  state.nodeCount++;
+
+  const out: CompactOpenApiSchema = {};
+  const unsupported: string[] = [];
+
+  if (
+    typeof record.type === "string" &&
+    SUPPORTED_SCHEMA_TYPES.has(record.type as OpenApiSchemaPrimitiveType)
+  ) {
+    out.type = record.type as OpenApiSchemaPrimitiveType;
+  }
+  if (typeof record.format === "string" && record.format.length <= 64) {
+    out.format = record.format;
+  }
+  if (typeof record.nullable === "boolean") {
+    out.nullable = record.nullable;
+  }
+  if (typeof record.minimum === "number" && Number.isFinite(record.minimum)) {
+    out.minimum = record.minimum;
+  }
+  if (typeof record.maximum === "number" && Number.isFinite(record.maximum)) {
+    out.maximum = record.maximum;
+  }
+  if (
+    typeof record.exclusiveMinimum === "number" &&
+    Number.isFinite(record.exclusiveMinimum)
+  ) {
+    out.exclusiveMinimum = record.exclusiveMinimum;
+  }
+  if (
+    typeof record.exclusiveMaximum === "number" &&
+    Number.isFinite(record.exclusiveMaximum)
+  ) {
+    out.exclusiveMaximum = record.exclusiveMaximum;
+  }
+  if (
+    typeof record.minLength === "number" &&
+    Number.isInteger(record.minLength) &&
+    record.minLength >= 0
+  ) {
+    out.minLength = record.minLength;
+  }
+  if (
+    typeof record.maxLength === "number" &&
+    Number.isInteger(record.maxLength) &&
+    record.maxLength >= 0
+  ) {
+    out.maxLength = record.maxLength;
+  }
+  if (
+    typeof record.minItems === "number" &&
+    Number.isInteger(record.minItems) &&
+    record.minItems >= 0
+  ) {
+    out.minItems = record.minItems;
+  }
+  if (
+    typeof record.maxItems === "number" &&
+    Number.isInteger(record.maxItems) &&
+    record.maxItems >= 0
+  ) {
+    out.maxItems = record.maxItems;
+  }
+
+  if (Array.isArray(record.enum)) {
+    const filtered = record.enum
+      .filter(
+        (v): v is string | number | boolean | null =>
+          v === null ||
+          typeof v === "string" ||
+          typeof v === "number" ||
+          typeof v === "boolean"
+      )
+      .slice(0, OPENAPI_CONTRACT_MAX_ENUM_VALUES)
+      .map((v) =>
+        typeof v === "string" && v.length > OPENAPI_CONTRACT_MAX_STRING_LENGTH
+          ? v.slice(0, OPENAPI_CONTRACT_MAX_STRING_LENGTH)
+          : v
+      );
+    if (filtered.length > 0) {
+      out.enum = filtered;
+    }
+    if (record.enum.length > OPENAPI_CONTRACT_MAX_ENUM_VALUES) {
+      state.truncated = true;
+      state.warnings.add(
+        `Schema enum exceeded ${OPENAPI_CONTRACT_MAX_ENUM_VALUES} items and was truncated.`
+      );
+    }
+  }
+
+  if (Array.isArray(record.required)) {
+    const reqFields = record.required
+      .filter((item): item is string => typeof item === "string" && item.length > 0)
+      .slice(0, OPENAPI_CONTRACT_MAX_PROPERTIES);
+    if (reqFields.length > 0) {
+      out.required = reqFields;
+    }
+  }
+
+  if (typeof record.additionalProperties === "boolean") {
+    out.additionalPropertiesBoolean = record.additionalProperties;
+  } else if (
+    record.additionalProperties &&
+    typeof record.additionalProperties === "object"
+  ) {
+    unsupported.push("additionalProperties");
+  }
+
+  for (const kw of UNSUPPORTED_SCHEMA_KEYWORDS) {
+    if (record[kw] !== undefined) {
+      unsupported.push(kw);
+    }
+  }
+
+  if (record.example !== undefined) {
+    out.example = boundPrimitiveValue(record.example);
+  }
+  if (record.default !== undefined) {
+    out.defaultValue = boundPrimitiveValue(record.default);
+  }
+
+  if (
+    record.properties &&
+    typeof record.properties === "object" &&
+    !Array.isArray(record.properties)
+  ) {
+    const entries = Object.entries(record.properties as Record<string, unknown>);
+    if (entries.length > OPENAPI_CONTRACT_MAX_PROPERTIES) {
+      state.truncated = true;
+      state.warnings.add(
+        `Object schema exceeded ${OPENAPI_CONTRACT_MAX_PROPERTIES} properties and was truncated.`
+      );
+    }
+    const props: Record<string, CompactOpenApiSchema> = {};
+    for (const [propName, propSchema] of entries.slice(
+      0,
+      OPENAPI_CONTRACT_MAX_PROPERTIES
+    )) {
+      const compacted = compactOpenApiSchema(propSchema, state, depth + 1);
+      if (compacted) {
+        props[propName] = compacted;
+      }
+    }
+    if (Object.keys(props).length > 0) {
+      out.properties = props;
+    }
+  }
+
+  if (record.items !== undefined) {
+    if (Array.isArray(record.items)) {
+      unsupported.push("items(tuple)");
+    } else {
+      const compactedItems = compactOpenApiSchema(record.items, state, depth + 1);
+      if (compactedItems) {
+        out.items = compactedItems;
+      }
+    }
+  }
+
+  if (unsupported.length > 0) {
+    out.unsupportedKeywords = Array.from(new Set(unsupported));
+    state.warnings.add(
+      `Schema uses unsupported OpenAPI/JSON Schema keywords: ${out.unsupportedKeywords.join(", ")}.`
+    );
+  }
+
+  if (state.truncated) {
+    out.truncated = true;
+  }
+
+  return out;
+}
+
+function getRawOperationRecord(
+  rawDoc: Record<string, unknown>,
+  endpointPath: string,
+  method: HttpMethod
+): Record<string, unknown> | undefined {
+  const paths = rawDoc.paths;
+  if (!paths || typeof paths !== "object" || Array.isArray(paths)) {
+    return undefined;
+  }
+  const pathItem = (paths as Record<string, unknown>)[endpointPath];
+  if (!pathItem || typeof pathItem !== "object" || Array.isArray(pathItem)) {
+    return undefined;
+  }
+  const op = (pathItem as Record<string, unknown>)[method.toLowerCase()];
+  if (!op || typeof op !== "object" || Array.isArray(op)) {
+    return undefined;
+  }
+  return op as Record<string, unknown>;
+}
+
+function collectMediaTypeKeys(content: unknown): string[] {
+  if (!content || typeof content !== "object" || Array.isArray(content)) {
+    return [];
+  }
+  return Object.keys(content as Record<string, unknown>).slice(
+    0,
+    OPENAPI_CONTRACT_MAX_MEDIA_TYPES
+  );
+}
+
+function buildSecurityContract(
+  security: NormalizedEndpoint["security"],
+  schemeMap: Map<string, OpenApiSecuritySchemeSummary>
+): {
+  securityAlternatives: OpenApiSecuritySchemeRef[][];
+  securityRequired: boolean;
+  securityExplicitlyPublic: boolean;
+} {
+  if (!Array.isArray(security)) {
+    return {
+      securityAlternatives: [],
+      securityRequired: false,
+      securityExplicitlyPublic: false,
+    };
+  }
+
+  if (security.length === 0) {
+    return {
+      securityAlternatives: [],
+      securityRequired: false,
+      securityExplicitlyPublic: true,
+    };
+  }
+
+  let hasEmptyAlternative = false;
+  const securityAlternatives: OpenApiSecuritySchemeRef[][] = [];
+
+  for (const reqGroup of security) {
+    if (!reqGroup || typeof reqGroup !== "object") continue;
+    const keys = Object.keys(reqGroup);
+    if (keys.length === 0) {
+      hasEmptyAlternative = true;
+      continue;
+    }
+
+    const refs: OpenApiSecuritySchemeRef[] = [];
+    for (const schemeName of keys) {
+      const info = schemeMap.get(schemeName);
+      const rawScopes = reqGroup[schemeName];
+      const scopes = Array.isArray(rawScopes)
+        ? rawScopes.filter((s): s is string => typeof s === "string").slice(0, 16)
+        : undefined;
+      refs.push({
+        name: schemeName,
+        type: info?.type ?? "unknown",
+        in: info?.in,
+        scheme: info?.scheme,
+        headerOrParamName: info?.headerOrParamName,
+        scopes: scopes && scopes.length > 0 ? scopes : undefined,
+      });
+    }
+    if (refs.length > 0) {
+      securityAlternatives.push(refs);
+    }
+  }
+
+  return {
+    securityAlternatives,
+    securityRequired: !hasEmptyAlternative && securityAlternatives.length > 0,
+    securityExplicitlyPublic: hasEmptyAlternative,
+  };
+}
+
+function buildOpenApiOperationContract(
+  ep: NormalizedEndpoint,
+  rawDoc: Record<string, unknown>,
+  schemeMap: Map<string, OpenApiSecuritySchemeSummary>
+): OpenApiOperationContract {
+  const warnings = new Set<string>();
+  let contractTruncated = false;
+  const rawOperation = getRawOperationRecord(rawDoc, ep.path, ep.method as HttpMethod);
+
+  const parameters: OpenApiParameterContract[] = [];
+  const rawParams = ep.parameters.slice(0, OPENAPI_CONTRACT_MAX_PARAMS);
+  if (ep.parameters.length > OPENAPI_CONTRACT_MAX_PARAMS) {
+    contractTruncated = true;
+    warnings.add(
+      `Endpoint parameters exceeded ${OPENAPI_CONTRACT_MAX_PARAMS} and were truncated.`
+    );
+  }
+
+  for (const p of rawParams) {
+    if (p.location === "cookie") continue;
+    const state: SchemaExtractionState = {
+      nodeCount: 0,
+      truncated: false,
+      warnings,
+    };
+    const schema = compactOpenApiSchema(p.schema, state, 0);
+    if (state.truncated) contractTruncated = true;
+    parameters.push({
+      name: p.name,
+      location: p.location,
+      required: p.required,
+      schema,
+      example: boundPrimitiveValue(p.example),
+      defaultValue: schema?.defaultValue,
+    });
+  }
+
+  let requestBody: OpenApiRequestBodyContract | undefined;
+  if (ep.requestBody) {
+    const state: SchemaExtractionState = {
+      nodeCount: 0,
+      truncated: false,
+      warnings,
+    };
+    const schema = compactOpenApiSchema(ep.requestBody.schema, state, 0);
+    if (state.truncated) contractTruncated = true;
+    const rawBody =
+      rawOperation?.requestBody &&
+      typeof rawOperation.requestBody === "object" &&
+      !Array.isArray(rawOperation.requestBody)
+        ? (rawOperation.requestBody as Record<string, unknown>)
+        : undefined;
+    const rawMediaTypes = collectMediaTypeKeys(rawBody?.content);
+    const supportedContentTypes =
+      rawMediaTypes.length > 0 ? rawMediaTypes : [ep.requestBody.contentType];
+
+    requestBody = {
+      required: ep.requestBody.required,
+      contentType: ep.requestBody.contentType,
+      supportedContentTypes,
+      schema,
+      example: boundPrimitiveValue(ep.requestBody.example),
+    };
+  }
+
+  const responses: OpenApiResponseContract[] = [];
+  const rawResponsesObj =
+    rawOperation?.responses &&
+    typeof rawOperation.responses === "object" &&
+    !Array.isArray(rawOperation.responses)
+      ? (rawOperation.responses as Record<string, unknown>)
+      : undefined;
+
+  const slicedResponses = ep.responses.slice(0, OPENAPI_CONTRACT_MAX_RESPONSES);
+  if (ep.responses.length > OPENAPI_CONTRACT_MAX_RESPONSES) {
+    contractTruncated = true;
+    warnings.add(
+      `Endpoint responses exceeded ${OPENAPI_CONTRACT_MAX_RESPONSES} and were truncated.`
+    );
+  }
+
+  for (const r of slicedResponses) {
+    const statusCode = Number(r.statusCode);
+    if (!Number.isInteger(statusCode) || statusCode < 100 || statusCode > 599) {
+      continue;
+    }
+    const state: SchemaExtractionState = {
+      nodeCount: 0,
+      truncated: false,
+      warnings,
+    };
+    const schema = compactOpenApiSchema(r.schema, state, 0);
+    if (state.truncated) contractTruncated = true;
+
+    const rawRespEntry = rawResponsesObj?.[String(statusCode)];
+    const rawRespContent =
+      rawRespEntry &&
+      typeof rawRespEntry === "object" &&
+      !Array.isArray(rawRespEntry)
+        ? (rawRespEntry as Record<string, unknown>).content
+        : undefined;
+    const supportedContentTypes = collectMediaTypeKeys(rawRespContent);
+
+    responses.push({
+      statusCode,
+      description:
+        typeof r.description === "string"
+          ? r.description.slice(0, OPENAPI_CONTRACT_MAX_STRING_LENGTH)
+          : undefined,
+      contentType: r.contentType,
+      supportedContentTypes:
+        supportedContentTypes.length > 0 ? supportedContentTypes : undefined,
+      schema,
+      example: boundPrimitiveValue(r.example),
+    });
+  }
+
+  const securityContract = buildSecurityContract(ep.security, schemeMap);
+  const contract: OpenApiOperationContract = {
+    operationId: ep.operationId,
+    parameters,
+    requestBody,
+    responses,
+    ...securityContract,
+    contractTruncated: contractTruncated || undefined,
+    contractWarnings: warnings.size > 0 ? Array.from(warnings) : undefined,
+  };
+
+  if (Buffer.byteLength(JSON.stringify(contract), "utf8") > OPENAPI_CONTRACT_MAX_BYTES) {
+    contractTruncated = true;
+    warnings.add(
+      `Operation contract metadata exceeded ${OPENAPI_CONTRACT_MAX_BYTES} bytes; deep schemas were stripped.`
+    );
+    for (const resp of contract.responses) {
+      resp.schema = undefined;
+      resp.example = undefined;
+    }
+    if (
+      Buffer.byteLength(JSON.stringify(contract), "utf8") >
+        OPENAPI_CONTRACT_MAX_BYTES &&
+      contract.requestBody
+    ) {
+      contract.requestBody.schema = undefined;
+      contract.requestBody.example = undefined;
+    }
+    contract.contractTruncated = true;
+    contract.contractWarnings = Array.from(warnings);
+  }
+
+  return contract;
+}
+
 /**
  * Parses and normalizes OpenAPI 3.x JSON or YAML content into Reqly extension models,
  * reusing `lib/openapi/*` without modifying the web application parser.
@@ -399,6 +950,11 @@ export function parseOpenApiSpecificationContent(input: {
   const endpoints: DiscoveredEndpoint[] = limitedEndpoints.map((ep) => {
     const method = ep.method as HttpMethod;
     const exampleJson = formatExampleJson(ep);
+    const openapiContract = buildOpenApiOperationContract(
+      ep,
+      rawResult.doc,
+      schemeMap
+    );
 
     return {
       id: buildDeterministicEndpointId({
@@ -439,6 +995,7 @@ export function parseOpenApiSpecificationContent(input: {
         : undefined,
       expectedStatuses: mapExpectedStatuses(ep),
       securityHints: buildSecurityHints(ep.security, schemeMap),
+      openapiContract,
     };
   });
 
