@@ -49,6 +49,11 @@ export interface ExecuteRequestOptions {
    */
   trustedTemplateUrl?: string;
   /**
+   * Host-only flag preventing automated test runs from polluting or evicting
+   * manual request history entries. Defaults to `true` for manual execution.
+   */
+  recordInHistory?: boolean;
+  /**
    * Optional CA certificates for controlled local HTTPS tests. Never weakens
    * `rejectUnauthorized` (TLS verification always remains strictly enabled).
    */
@@ -510,9 +515,10 @@ export class LoopbackHttpExecutor {
 
   private async tryRecordHistory(
     workspaceId: string,
-    payload: Parameters<RequestHistoryService["recordEntry"]>[1]
+    payload: Parameters<RequestHistoryService["recordEntry"]>[1],
+    recordInHistory = true
   ): Promise<void> {
-    if (!this.deps.historyService) {
+    if (!recordInHistory || !this.deps.historyService) {
       return;
     }
     try {
@@ -565,20 +571,24 @@ export class LoopbackHttpExecutor {
     // 2. Validate & compose loopback request
     const builtResult = buildLoopbackHttpRequest(config);
     if (!builtResult.ok) {
-      await this.tryRecordHistory(workspaceId, {
-        id: requestId,
-        method: config.method,
-        sanitizedTemplateUrl: `${config.baseUrl}${config.path}`,
-        endpointId: config.endpointId,
-        status: null,
-        statusText: builtResult.code,
-        latencyMs: null,
-        sizeBytes: null,
-        error: builtResult.message,
-        hadAuth: config.auth.type !== "none",
-        headersRedacted: config.headers.filter((h) => h.enabled).length,
-        queryParamsRedacted: config.queryParams.filter((q) => q.enabled).length,
-      });
+      await this.tryRecordHistory(
+        workspaceId,
+        {
+          id: requestId,
+          method: config.method,
+          sanitizedTemplateUrl: `${config.baseUrl}${config.path}`,
+          endpointId: config.endpointId,
+          status: null,
+          statusText: builtResult.code,
+          latencyMs: null,
+          sizeBytes: null,
+          error: builtResult.message,
+          hadAuth: config.auth.type !== "none",
+          headersRedacted: config.headers.filter((h) => h.enabled).length,
+          queryParamsRedacted: config.queryParams.filter((q) => q.enabled).length,
+        },
+        options.recordInHistory
+      );
       return {
         ok: false,
         error: {
@@ -612,21 +622,25 @@ export class LoopbackHttpExecutor {
       }
 
       if (!confirmed) {
-        await this.tryRecordHistory(workspaceId, {
-          id: requestId,
-          method: built.method,
-          sanitizedTemplateUrl: historyUrl,
-          hasTrustedTemplate,
-          endpointId: built.endpointId,
-          status: null,
-          statusText: "USER_CANCELLED",
-          latencyMs: null,
-          sizeBytes: null,
-          error: "User declined state-changing request confirmation.",
-          hadAuth: built.auth.type !== "none",
-          headersRedacted: built.redactedSummaryBase.headersCount,
-          queryParamsRedacted: built.redactedSummaryBase.queryParamsCount,
-        });
+        await this.tryRecordHistory(
+          workspaceId,
+          {
+            id: requestId,
+            method: built.method,
+            sanitizedTemplateUrl: historyUrl,
+            hasTrustedTemplate,
+            endpointId: built.endpointId,
+            status: null,
+            statusText: "USER_CANCELLED",
+            latencyMs: null,
+            sizeBytes: null,
+            error: "User declined state-changing request confirmation.",
+            hadAuth: built.auth.type !== "none",
+            headersRedacted: built.redactedSummaryBase.headersCount,
+            queryParamsRedacted: built.redactedSummaryBase.queryParamsCount,
+          },
+          options.recordInHistory
+        );
         return {
           ok: false,
           error: {
@@ -659,20 +673,24 @@ export class LoopbackHttpExecutor {
       targetOrigin: built.url.origin,
     });
     if (!authRes.ok) {
-      await this.tryRecordHistory(workspaceId, {
-        id: requestId,
-        method: built.method,
-        sanitizedTemplateUrl: built.sanitizedTemplateUrl,
-        endpointId: built.endpointId,
-        status: null,
-        statusText: authRes.code,
-        latencyMs: null,
-        sizeBytes: null,
-        error: authRes.message,
-        hadAuth: built.auth.type !== "none",
-        headersRedacted: built.redactedSummaryBase.headersCount,
-        queryParamsRedacted: built.redactedSummaryBase.queryParamsCount,
-      });
+      await this.tryRecordHistory(
+        workspaceId,
+        {
+          id: requestId,
+          method: built.method,
+          sanitizedTemplateUrl: built.sanitizedTemplateUrl,
+          endpointId: built.endpointId,
+          status: null,
+          statusText: authRes.code,
+          latencyMs: null,
+          sizeBytes: null,
+          error: authRes.message,
+          hadAuth: built.auth.type !== "none",
+          headersRedacted: built.redactedSummaryBase.headersCount,
+          queryParamsRedacted: built.redactedSummaryBase.queryParamsCount,
+        },
+        options.recordInHistory
+      );
       return {
         ok: false,
         error: {
@@ -757,24 +775,28 @@ export class LoopbackHttpExecutor {
 
     if (this.activeRequestsCount >= this.maxConcurrentRequests) {
       const msg = `Maximum concurrency limit (${this.maxConcurrentRequests} active requests) reached.`;
-      await this.tryRecordHistory(workspaceId, {
-        id: requestId,
-        method: built.method,
-        sanitizedTemplateUrl: built.sanitizedTemplateUrl,
-        endpointId: built.endpointId,
-        status: null,
-        statusText: "CONCURRENCY_LIMIT",
-        latencyMs: null,
-        sizeBytes: null,
-        error: msg,
-        hadAuth: resolvedAuth.hadAuth,
-        headersRedacted:
-          built.redactedSummaryBase.headersCount + (resolvedAuth.header ? 1 : 0),
-        queryParamsRedacted:
-          built.redactedSummaryBase.queryParamsCount +
-          (resolvedAuth.queryParam ? 1 : 0),
-        sensitiveValues: resolvedAuth.sensitiveValues,
-      });
+      await this.tryRecordHistory(
+        workspaceId,
+        {
+          id: requestId,
+          method: built.method,
+          sanitizedTemplateUrl: built.sanitizedTemplateUrl,
+          endpointId: built.endpointId,
+          status: null,
+          statusText: "CONCURRENCY_LIMIT",
+          latencyMs: null,
+          sizeBytes: null,
+          error: msg,
+          hadAuth: resolvedAuth.hadAuth,
+          headersRedacted:
+            built.redactedSummaryBase.headersCount + (resolvedAuth.header ? 1 : 0),
+          queryParamsRedacted:
+            built.redactedSummaryBase.queryParamsCount +
+            (resolvedAuth.queryParam ? 1 : 0),
+          sensitiveValues: resolvedAuth.sensitiveValues,
+        },
+        options.recordInHistory
+      );
       return {
         ok: false,
         error: {
@@ -816,44 +838,52 @@ export class LoopbackHttpExecutor {
 
       const latencyMs = Date.now() - startTime;
       if (result.ok) {
-        await this.tryRecordHistory(workspaceId, {
-          id: requestId,
-          method: built.method,
-          sanitizedTemplateUrl: historyUrl,
-          hasTrustedTemplate,
-          endpointId: built.endpointId,
-          status: result.response.status,
-          statusText: result.response.statusText,
-          latencyMs: result.response.latencyMs,
-          sizeBytes: result.response.sizeBytes,
-          hadAuth: resolvedAuth.hadAuth,
-          headersRedacted:
-            built.redactedSummaryBase.headersCount + (resolvedAuth.header ? 1 : 0),
-          queryParamsRedacted:
-            built.redactedSummaryBase.queryParamsCount +
-            (resolvedAuth.queryParam ? 1 : 0),
-          sensitiveValues: resolvedAuth.sensitiveValues,
-        });
+        await this.tryRecordHistory(
+          workspaceId,
+          {
+            id: requestId,
+            method: built.method,
+            sanitizedTemplateUrl: historyUrl,
+            hasTrustedTemplate,
+            endpointId: built.endpointId,
+            status: result.response.status,
+            statusText: result.response.statusText,
+            latencyMs: result.response.latencyMs,
+            sizeBytes: result.response.sizeBytes,
+            hadAuth: resolvedAuth.hadAuth,
+            headersRedacted:
+              built.redactedSummaryBase.headersCount + (resolvedAuth.header ? 1 : 0),
+            queryParamsRedacted:
+              built.redactedSummaryBase.queryParamsCount +
+              (resolvedAuth.queryParam ? 1 : 0),
+            sensitiveValues: resolvedAuth.sensitiveValues,
+          },
+          options.recordInHistory
+        );
       } else {
-        await this.tryRecordHistory(workspaceId, {
-          id: requestId,
-          method: built.method,
-          sanitizedTemplateUrl: historyUrl,
-          hasTrustedTemplate,
-          endpointId: built.endpointId,
-          status: null,
-          statusText: result.error.code,
-          latencyMs,
-          sizeBytes: null,
-          error: result.error.message,
-          hadAuth: resolvedAuth.hadAuth,
-          headersRedacted:
-            built.redactedSummaryBase.headersCount + (resolvedAuth.header ? 1 : 0),
-          queryParamsRedacted:
-            built.redactedSummaryBase.queryParamsCount +
-            (resolvedAuth.queryParam ? 1 : 0),
-          sensitiveValues: resolvedAuth.sensitiveValues,
-        });
+        await this.tryRecordHistory(
+          workspaceId,
+          {
+            id: requestId,
+            method: built.method,
+            sanitizedTemplateUrl: historyUrl,
+            hasTrustedTemplate,
+            endpointId: built.endpointId,
+            status: null,
+            statusText: result.error.code,
+            latencyMs,
+            sizeBytes: null,
+            error: result.error.message,
+            hadAuth: resolvedAuth.hadAuth,
+            headersRedacted:
+              built.redactedSummaryBase.headersCount + (resolvedAuth.header ? 1 : 0),
+            queryParamsRedacted:
+              built.redactedSummaryBase.queryParamsCount +
+              (resolvedAuth.queryParam ? 1 : 0),
+            sensitiveValues: resolvedAuth.sensitiveValues,
+          },
+          options.recordInHistory
+        );
       }
 
       return result;

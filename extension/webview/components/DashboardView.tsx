@@ -4,10 +4,12 @@ import {
   RequestConfiguration,
   RequestHistoryEntry,
 } from "../../src/types/api";
-import { ExtensionViewState } from "../../src/types/messages";
+import { DashboardSectionId, ExtensionViewState } from "../../src/types/messages";
 import { RequestBuilder } from "./RequestBuilder";
 import { DashboardTabId, RequestTabs } from "./RequestTabs";
 import { ResponseViewer } from "./ResponseViewer";
+import { SecurityDashboard } from "./SecurityDashboard";
+import { TestsDashboard } from "./TestsDashboard";
 import { createClientRequestId, postToHost } from "./vscodeBridge";
 
 interface DashboardViewProps {
@@ -32,6 +34,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   const isSending = Boolean(state.activeRequestId);
+  const isBackgroundJobRunning = Boolean(state.activeJob);
+  const activeSection: DashboardSectionId =
+    state.activeSection ?? "request-builder";
 
   // Only show lastResponse if it belongs to the currently active endpoint context (or manual request)
   const isResponseForCurrentContext =
@@ -47,7 +52,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const handleSend = () => {
-    if (isSending) return;
+    if (isSending || isBackgroundJobRunning) return;
     const requestId = createClientRequestId();
     postToHost({
       type: "executeRequest",
@@ -153,40 +158,138 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      <RequestBuilder
-        config={state.requestConfig}
-        selectedEndpoint={selectedEndpoint}
-        workspaceTrusted={state.workspaceTrusted}
-        isSending={isSending}
-        onChange={handleConfigChange}
-        onSend={handleSend}
-        onCancel={handleCancel}
-      />
+      {state.activeJob && (
+        <div className="notice-box phase3f-job-banner" role="status">
+          <span>{state.activeJob.label}</span>
+          {(state.activeJob.kind === "automated-tests" ||
+            state.activeJob.kind === "security-scan") && (
+            <button
+              type="button"
+              className="btn-secondary btn-xs"
+              disabled={state.activeJob.status === "cancelling"}
+              onClick={() =>
+                postToHost({
+                  type:
+                    state.activeJob?.kind === "automated-tests"
+                      ? "cancelTestRun"
+                      : "cancelSecurityScan",
+                })
+              }
+            >
+              {state.activeJob.status === "cancelling" ? "Cancelling..." : "Cancel"}
+            </button>
+          )}
+        </div>
+      )}
 
-      <div className="dashboard-split">
-        <div className="dashboard-pane">
-          <RequestTabs
-            activeTab={activeTab}
-            onSelectTab={setActiveTab}
+      <nav
+        className="dashboard-section-tabs subtabs-bar"
+        role="tablist"
+        aria-label="Dashboard Sections"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === "request-builder"}
+          className={`subtab-btn ${
+            activeSection === "request-builder" ? "subtab-active" : ""
+          }`}
+          onClick={() =>
+            postToHost({
+              type: "setDashboardSection",
+              payload: { section: "request-builder" },
+            })
+          }
+        >
+          Request Builder
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === "automated-tests"}
+          className={`subtab-btn ${
+            activeSection === "automated-tests" ? "subtab-active" : ""
+          }`}
+          onClick={() =>
+            postToHost({
+              type: "setDashboardSection",
+              payload: { section: "automated-tests" },
+            })
+          }
+        >
+          Automated Tests
+          {state.generatedTests && state.generatedTests.length > 0
+            ? ` (${state.generatedTests.length})`
+            : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === "security"}
+          className={`subtab-btn ${
+            activeSection === "security" ? "subtab-active" : ""
+          }`}
+          onClick={() =>
+            postToHost({
+              type: "setDashboardSection",
+              payload: { section: "security" },
+            })
+          }
+        >
+          Security
+          {state.securityScore?.score !== null &&
+          state.securityScore?.score !== undefined
+            ? ` (${state.securityScore.score}/100)`
+            : ""}
+        </button>
+      </nav>
+
+      {activeSection === "request-builder" && (
+        <>
+          <RequestBuilder
             config={state.requestConfig}
             selectedEndpoint={selectedEndpoint}
-            baseUrl={state.baseUrl}
             workspaceTrusted={state.workspaceTrusted}
-            authSecretStatuses={state.authSecretStatuses}
-            history={state.history}
-            onChangeConfig={handleConfigChange}
-            onRestoreHistoryEntry={handleRestoreHistoryEntry}
+            isSending={isSending || isBackgroundJobRunning}
+            onChange={handleConfigChange}
+            onSend={handleSend}
+            onCancel={handleCancel}
           />
-        </div>
 
-        <div className="dashboard-pane">
-          <ResponseViewer
-            response={isResponseForCurrentContext ? state.lastResponse : undefined}
-            error={state.lastRequestError}
-            isSending={isSending}
-          />
-        </div>
-      </div>
+          <div className="dashboard-split">
+            <div className="dashboard-pane">
+              <RequestTabs
+                activeTab={activeTab}
+                onSelectTab={setActiveTab}
+                config={state.requestConfig}
+                selectedEndpoint={selectedEndpoint}
+                baseUrl={state.baseUrl}
+                workspaceTrusted={state.workspaceTrusted}
+                authSecretStatuses={state.authSecretStatuses}
+                history={state.history}
+                onChangeConfig={handleConfigChange}
+                onRestoreHistoryEntry={handleRestoreHistoryEntry}
+              />
+            </div>
+
+            <div className="dashboard-pane">
+              <ResponseViewer
+                response={isResponseForCurrentContext ? state.lastResponse : undefined}
+                error={state.lastRequestError}
+                isSending={isSending}
+              />
+            </div>
+          </div>
+        </>
+      )}
+
+      {activeSection === "automated-tests" && (
+        <TestsDashboard state={state} selectedEndpoint={selectedEndpoint} />
+      )}
+
+      {activeSection === "security" && (
+        <SecurityDashboard state={state} selectedEndpoint={selectedEndpoint} />
+      )}
     </div>
   );
 };

@@ -51,6 +51,44 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
         </button>
       </header>
 
+      <nav className="sidebar-quick-nav" aria-label="Workspace Views">
+        <button
+          type="button"
+          className={`btn-secondary btn-xs ${
+            (state.activeSection ?? "request-builder") === "request-builder"
+              ? "nav-active"
+              : ""
+          }`}
+          onClick={() => postToHost({ type: "openDashboardPanel" })}
+        >
+          Builder
+        </button>
+        <button
+          type="button"
+          className={`btn-secondary btn-xs ${
+            state.activeSection === "automated-tests" ? "nav-active" : ""
+          }`}
+          onClick={() => postToHost({ type: "openTestsView" })}
+        >
+          Tests
+          {state.generatedTests && state.generatedTests.length > 0
+            ? ` (${state.generatedTests.length})`
+            : ""}
+        </button>
+        <button
+          type="button"
+          className={`btn-secondary btn-xs ${
+            state.activeSection === "security" ? "nav-active" : ""
+          }`}
+          onClick={() => postToHost({ type: "openSecurityView" })}
+        >
+          Security
+          {state.securityScore?.score !== null && state.securityScore?.score !== undefined
+            ? ` (${state.securityScore.score})`
+            : ""}
+        </button>
+      </nav>
+
       <DiscoveryStatus
         workspaceTrusted={state.workspaceTrusted}
         hasWorkspace={state.hasWorkspace}

@@ -5,15 +5,33 @@ import {
   DiscoveryDiagnostic,
   HttpMethod,
   HttpResponse,
+  OpenApiSecuritySchemeRef,
   RequestConfiguration,
   RequestExecutionError,
 } from "../types/api";
 import {
+  DashboardSectionId,
   DiscoveryPhaseStatus,
   ExtensionViewState,
   HostToWebviewMessage,
+  SecurityScanViewSummary,
+  TestCaseViewItem,
+  TestRunViewSummary,
   validateWebviewToHostMessage,
 } from "../types/messages";
+import {
+  PersistedSecurityScanRecord,
+  SecurityCheckCategory,
+  SecurityFinding,
+  SecurityScanSummary,
+} from "../types/security";
+import {
+  GeneratedTestCase,
+  TestGenerationDiagnostic,
+  TestGenerationSummary,
+  TestRunScope,
+  TestRunSummary,
+} from "../types/testing";
 import {
   AuthResolver,
   CredentialPromptProvider,
@@ -42,6 +60,24 @@ import {
   HistoryStorageBackend,
   RequestHistoryService,
 } from "./request-history";
+import { planSecurityChecks } from "./security-checks";
+import {
+  MAX_SECURITY_HTTP_REQUESTS,
+  SecurityScanRunner,
+} from "./security-runner";
+import { calculateObservedSecurityScore } from "./security-score";
+import {
+  EndpointSignature,
+  SecurityStorageService,
+  buildEndpointSecurityFingerprint,
+  reconstructSecurityFinding,
+} from "./security-storage";
+import { generateDeterministicTests } from "./test-generator";
+import {
+  AutomatedTestRunner,
+  MAX_EXECUTABLE_CASES_PER_RUN,
+} from "./test-runner";
+import { TestStorageService } from "./test-storage";
 
 const BASE_URL_STORAGE_KEY = "reqly.baseUrl";
 const AUTH_STATUSES_STORAGE_KEY = "reqly.authStatuses";
@@ -170,9 +206,13 @@ export class ReqlyHostController {
   private readonly authResolver: AuthResolver;
   private readonly historyService: RequestHistoryService;
   private readonly executor: LoopbackHttpExecutor;
+  private readonly testRunner: AutomatedTestRunner;
+  private readonly testStorage: TestStorageService;
+  private readonly securityRunner: SecurityScanRunner;
+  private readonly securityStorage: SecurityStorageService;
   private readonly listeners = new Set<(message: HostToWebviewMessage) => void>();
 
-  private readonly workspaceScopeId: string;
+  private workspaceScopeId: string;
   private state: ExtensionViewState;
   private initialized = false;
   private disposed = false;
@@ -190,6 +230,20 @@ export class ReqlyHostController {
       endpointId?: string;
     }
   >();
+
+  // Phase 3F host-owned authoritative test & security state
+  private hostGeneratedTests: GeneratedTestCase[] = [];
+  private configuredTestInputsByEndpoint: Record<string, Record<string, string>> = {};
+  private endpointAuthPolicies: Record<string, "required" | "public"> = {};
+  private sensitiveEndpointIds = new Set<string>();
+  private activeBackgroundJob: {
+    kind: "automated-tests" | "security-scan";
+    jobId: string;
+    generation: number;
+    origin: string;
+    controller: AbortController;
+  } | null = null;
+  private jobGeneration = 0;
 
   constructor(
     private readonly deps: {
@@ -222,6 +276,18 @@ export class ReqlyHostController {
       authResolver: this.authResolver,
       historyService: this.historyService,
     });
+    this.testRunner = new AutomatedTestRunner({
+      httpExecutor: this.executor,
+      securityContext,
+      authResolver: this.authResolver,
+    });
+    this.testStorage = new TestStorageService(deps.historyStorage);
+    this.securityRunner = new SecurityScanRunner({
+      httpExecutor: this.executor,
+      securityContext,
+      authResolver: this.authResolver,
+    });
+    this.securityStorage = new SecurityStorageService(deps.historyStorage);
 
     const workspaces = deps.env.getWorkspaces();
     this.state = {
@@ -237,6 +303,15 @@ export class ReqlyHostController {
       requestConfig: createEmptyRequestConfig(persistedBaseUrl),
       history: [],
       authSecretStatuses: [],
+      activeSection: "request-builder",
+      generatedTests: [],
+      testGenerationDiagnostics: [],
+      configuredTestInputsByEndpoint: {},
+      testRunHistory: [],
+      securityScore: calculateObservedSecurityScore(null),
+      securityScanHistory: [],
+      endpointAuthPolicies: {},
+      sensitiveEndpointIds: [],
     };
   }
 
@@ -265,6 +340,18 @@ export class ReqlyHostController {
       },
       history: [...this.state.history],
       authSecretStatuses: this.state.authSecretStatuses.map((s) => ({ ...s })),
+      activeJob: this.state.activeJob ? { ...this.state.activeJob } : undefined,
+      generatedTests: this.state.generatedTests ? [...this.state.generatedTests] : [],
+      testGenerationDiagnostics: this.state.testGenerationDiagnostics
+        ? [...this.state.testGenerationDiagnostics]
+        : [],
+      configuredTestInputsByEndpoint: { ...this.configuredTestInputsByEndpoint },
+      testRunHistory: this.state.testRunHistory ? [...this.state.testRunHistory] : [],
+      securityScanHistory: this.state.securityScanHistory
+        ? [...this.state.securityScanHistory]
+        : [],
+      endpointAuthPolicies: { ...this.endpointAuthPolicies },
+      sensitiveEndpointIds: Array.from(this.sensitiveEndpointIds),
     };
   }
 
@@ -306,14 +393,65 @@ export class ReqlyHostController {
       await Promise.all([
         this.reloadHistoryInternal(),
         this.refreshAuthStatusesForOrigin(),
+        this.reloadTestHistoryInternal(),
+        this.reloadSecurityStateInternal(),
       ]);
+      this.syncGeneratedTestsProjection();
+    } else {
+      this.syncGeneratedTestsProjection();
     }
     return this.getStateSnapshot();
   }
 
   public async notifyWorkspaceContextChanged(): Promise<void> {
+    const nextScope = this.deps.env.getWorkspaceScopeId();
+    const workspaceChanged = nextScope !== this.workspaceScopeId;
+    const wasTrusted = this.state.workspaceTrusted;
     this.refreshWorkspaceContext();
+
+    if (workspaceChanged || (wasTrusted && !this.state.workspaceTrusted)) {
+      this.jobGeneration += 1;
+      this.cancelActiveBackgroundJobInternal(
+        workspaceChanged
+          ? "Workspace folders changed."
+          : "Workspace trust was revoked."
+      );
+      for (const [, entry] of this.activeRequests) {
+        entry.controller.abort();
+      }
+      this.activeRequests.clear();
+      this.state = { ...this.state, activeRequestId: undefined, activeJob: undefined };
+    }
+
+    if (workspaceChanged) {
+      this.workspaceScopeId = nextScope;
+      this.hostGeneratedTests = [];
+      this.configuredTestInputsByEndpoint = {};
+      this.endpointAuthPolicies = {};
+      this.sensitiveEndpointIds.clear();
+      this.state = {
+        ...this.state,
+        generatedTests: [],
+        testGenerationSummary: undefined,
+        testGenerationDiagnostics: [],
+        configuredTestInputsByEndpoint: {},
+        latestTestRun: undefined,
+        selectedHistoricalTestRunId: undefined,
+        latestSecurityScan: undefined,
+        securityScore: calculateObservedSecurityScore(null),
+        selectedHistoricalSecurityScanId: undefined,
+        endpointAuthPolicies: {},
+        sensitiveEndpointIds: [],
+      };
+      await Promise.all([
+        this.reloadHistoryInternal(),
+        this.reloadTestHistoryInternal(),
+        this.reloadSecurityStateInternal(),
+      ]);
+    }
+
     await this.refreshAuthStatusesForOrigin();
+    this.syncGeneratedTestsProjection();
     this.emitStateSync();
   }
 
@@ -450,6 +588,83 @@ export class ReqlyHostController {
       case "clearHistory":
         await this.handleClearHistory();
         return;
+
+      case "requestCurrentState":
+        this.emitStateSync();
+        return;
+
+      case "openTestsView":
+        this.state = { ...this.state, activeSection: "automated-tests" };
+        hooks?.openDashboardPanel?.();
+        this.emitStateSync();
+        return;
+
+      case "openSecurityView":
+        this.state = { ...this.state, activeSection: "security" };
+        hooks?.openDashboardPanel?.();
+        this.emitStateSync();
+        return;
+
+      case "setDashboardSection":
+        this.state = { ...this.state, activeSection: msg.payload.section };
+        this.emitStateSync();
+        return;
+
+      case "selectHistoricalRun":
+        await this.handleSelectHistoricalRun(msg.payload.kind, msg.payload.runId);
+        return;
+
+      case "generateTests":
+        this.handleGenerateTests(msg.payload);
+        return;
+
+      case "configureTestInputs":
+        this.handleConfigureTestInputs(msg.payload);
+        return;
+
+      case "runTests":
+        await this.handleRunTests(msg.payload);
+        return;
+
+      case "cancelTestRun":
+        this.handleCancelBackgroundJob("automated-tests");
+        return;
+
+      case "loadTestResults":
+      case "loadTestHistory":
+        await this.reloadTestHistoryInternal();
+        this.emitStateSync();
+        return;
+
+      case "clearTestHistory":
+        await this.handleClearTestHistory();
+        return;
+
+      case "runSecurityScan":
+        await this.handleRunSecurityScan(msg.payload);
+        return;
+
+      case "cancelSecurityScan":
+        this.handleCancelBackgroundJob("security-scan");
+        return;
+
+      case "loadSecuritySummary":
+      case "loadSecurityHistory":
+        await this.reloadSecurityStateInternal();
+        this.emitStateSync();
+        return;
+
+      case "loadSecurityFindings":
+        await this.handleLoadSecurityFindings(msg.payload?.scanId);
+        return;
+
+      case "clearSecurityHistory":
+        await this.handleClearSecurityHistory();
+        return;
+
+      case "setEndpointSecurityPolicy":
+        await this.handleSetEndpointSecurityPolicy(msg.payload);
+        return;
     }
   }
 
@@ -540,6 +755,9 @@ export class ReqlyHostController {
         diagnostics: result.diagnostics,
         selectedEndpointId: nextSelectedId,
       };
+
+      await this.reloadSecurityStateInternal();
+      this.syncGeneratedTestsProjection();
 
       if (nextStatus === "cancelled") {
         this.emit({
@@ -657,6 +875,8 @@ export class ReqlyHostController {
       );
     }
 
+    await this.reloadSecurityStateInternal();
+    this.syncGeneratedTestsProjection();
     this.emitStateSync();
   }
 
@@ -676,6 +896,20 @@ export class ReqlyHostController {
     }
 
     const normalized = check.normalizedUrl.replace(/\/+$/, "");
+    const previousOrigin = new URL(this.state.baseUrl).origin;
+    const nextOrigin = new URL(normalized).origin;
+    if (previousOrigin !== nextOrigin) {
+      this.jobGeneration += 1;
+      this.cancelActiveBackgroundJobInternal("Target origin changed.");
+      this.state = {
+        ...this.state,
+        activeJob: undefined,
+        latestSecurityScan: undefined,
+        selectedHistoricalSecurityScanId: undefined,
+        securityScore: calculateObservedSecurityScore(null),
+      };
+    }
+
     await this.deps.env.setMetadata(BASE_URL_STORAGE_KEY, normalized);
 
     this.state = {
@@ -687,7 +921,10 @@ export class ReqlyHostController {
       },
     };
 
-    await this.refreshAuthStatusesForOrigin();
+    await Promise.all([
+      this.refreshAuthStatusesForOrigin(),
+      this.reloadSecurityStateInternal(),
+    ]);
 
     // Ensure auth config isn't pointing to a key unavailable in the new target origin
     const currentAuth = this.state.requestConfig.auth;
@@ -701,6 +938,7 @@ export class ReqlyHostController {
       };
     }
 
+    this.syncGeneratedTestsProjection();
     this.emitStateSync();
   }
 
@@ -769,6 +1007,7 @@ export class ReqlyHostController {
         baseUrl: this.state.baseUrl,
       },
     };
+    this.syncGeneratedTestsProjection();
     this.emitStateSync();
   }
 
@@ -877,6 +1116,7 @@ export class ReqlyHostController {
     if (statusObj) {
       this.emit({ type: "authStatusUpdated", payload: { status: statusObj } });
     }
+    this.syncGeneratedTestsProjection();
     this.emitStateSync();
   }
 
@@ -912,6 +1152,7 @@ export class ReqlyHostController {
         },
       },
     });
+    this.syncGeneratedTestsProjection();
     this.emitStateSync();
   }
 
@@ -919,6 +1160,21 @@ export class ReqlyHostController {
     requestId: string,
     rawConfig: RequestConfiguration
   ): Promise<void> {
+    if (this.activeBackgroundJob) {
+      const error: RequestExecutionError = {
+        requestId,
+        code: "CONCURRENCY_LIMIT",
+        message: `Manual requests are temporarily blocked while a background ${
+          this.activeBackgroundJob.kind === "automated-tests"
+            ? "automated test run"
+            : "security scan"
+        } is active. Cancel or wait for it to finish.`,
+        cancelled: false,
+      };
+      this.emit({ type: "requestFailed", payload: { error } });
+      return;
+    }
+
     if (this.activeRequests.has(requestId)) {
       const error: RequestExecutionError = {
         requestId,
@@ -1100,6 +1356,8 @@ export class ReqlyHostController {
 
   public dispose(): void {
     this.disposed = true;
+    this.jobGeneration += 1;
+    this.cancelActiveBackgroundJobInternal("Extension disposed.");
     if (this.activeScanToken) {
       this.activeScanToken.isCancellationRequested = true;
       this.activeScanToken = null;
@@ -1109,6 +1367,1323 @@ export class ReqlyHostController {
     }
     this.activeRequests.clear();
     this.listeners.clear();
+  }
+
+  // ============================================================================
+  // Phase 3F: Automated Testing & Security Coordination Helpers
+  // ============================================================================
+
+  private cancelActiveBackgroundJobInternal(reason: string): void {
+    if (!this.activeBackgroundJob) return;
+    this.deps.logger.info(
+      `Cancelling active job (${this.activeBackgroundJob.kind}): ${reason}`
+    );
+    this.activeBackgroundJob.controller.abort();
+    if (this.state.activeJob) {
+      this.state = {
+        ...this.state,
+        activeJob: { ...this.state.activeJob, status: "cancelling" },
+      };
+    }
+  }
+
+  private handleCancelBackgroundJob(
+    kind: "automated-tests" | "security-scan"
+  ): void {
+    if (!this.activeBackgroundJob || this.activeBackgroundJob.kind !== kind) {
+      return;
+    }
+    this.cancelActiveBackgroundJobInternal("Requested by user.");
+    this.emitStateSync();
+  }
+
+  private getCurrentEndpointSignatures(): Map<string, EndpointSignature> {
+    const map = new Map<string, EndpointSignature>();
+    for (const ep of this.state.endpoints) {
+      map.set(ep.id, {
+        endpointId: ep.id,
+        method: ep.method,
+        path: ep.path,
+        fingerprint: buildEndpointSecurityFingerprint(
+          ep,
+          this.endpointAuthPolicies[ep.id]
+        ),
+      });
+    }
+    return map;
+  }
+
+  private isSupportedSingleScheme(scheme: OpenApiSecuritySchemeRef): boolean {
+    if (scheme.type === "http") {
+      const lower = scheme.scheme?.toLowerCase();
+      return lower === "bearer" || lower === "basic";
+    }
+    if (scheme.type === "apiKey") {
+      return scheme.in === "header" || scheme.in === "query";
+    }
+    return false;
+  }
+
+  private schemeMatchesSecretStatus(
+    scheme: OpenApiSecuritySchemeRef,
+    status: AuthSecretStatus
+  ): boolean {
+    if (!status.hasSecret) return false;
+    if (scheme.type === "http") {
+      const lower = scheme.scheme?.toLowerCase();
+      if (lower === "bearer") return status.type === "bearer";
+      if (lower === "basic") return status.type === "basic" && Boolean(status.username);
+      return false;
+    }
+    if (scheme.type === "apiKey") {
+      if (status.type !== "apiKey") return false;
+      if (scheme.in !== status.location) return false;
+      if (
+        scheme.headerOrParamName &&
+        status.headerName &&
+        scheme.headerOrParamName.toLowerCase() !== status.headerName.toLowerCase()
+      ) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private getAvailableOriginSecretStatuses(): AuthSecretStatus[] {
+    const currentOrigin = new URL(this.state.baseUrl).origin;
+    const validForOrigin = this.state.authSecretStatuses.filter(
+      (s) => s.hasSecret && (!s.targetOrigin || s.targetOrigin === currentOrigin)
+    );
+    const activeAuth = this.state.requestConfig.auth;
+    if (activeAuth.type !== "none") {
+      const selected = validForOrigin.find(
+        (s) => s.scopeKey === activeAuth.secretKeyId
+      );
+      if (selected) {
+        return [selected];
+      }
+      // If requestConfig references a secret missing in this origin/SecretStorage, don't fake readiness
+      return [];
+    }
+    return validForOrigin;
+  }
+
+  private evaluateTestCaseAuthReadiness(
+    tc: GeneratedTestCase
+  ): "not-required" | "configured" | "missing" | "unsupported" {
+    if (!tc.request.useConfiguredAuth) {
+      return "not-required";
+    }
+
+    const endpoint = this.state.endpoints.find((e) => e.id === tc.endpointId);
+    const alternatives = endpoint?.openapiContract?.securityAlternatives ?? [];
+    const hasGeneratedAuthMissing = tc.missingRequiredInputs.some(
+      (m) => m.kind === "auth-credential"
+    );
+
+    if (alternatives.length > 0) {
+      if (alternatives.some((group) => group.length === 0)) {
+        return "not-required";
+      }
+      const anySingleSupported = alternatives.some(
+        (group) => group.length === 1 && this.isSupportedSingleScheme(group[0])
+      );
+      if (!anySingleSupported) {
+        return "unsupported";
+      }
+      const available = this.getAvailableOriginSecretStatuses();
+      const matched = available.some((status) =>
+        alternatives.some(
+          (group) =>
+            group.length === 1 && this.schemeMatchesSecretStatus(group[0], status)
+        )
+      );
+      return matched ? "configured" : "missing";
+    }
+
+    if (!hasGeneratedAuthMissing) {
+      return "not-required";
+    }
+
+    return this.getAvailableOriginSecretStatuses().length > 0
+      ? "configured"
+      : "missing";
+  }
+
+  private syncGeneratedTestsProjection(): void {
+    if (this.hostGeneratedTests.length === 0) {
+      return;
+    }
+
+    const validEndpointIds = new Set(this.state.endpoints.map((e) => e.id));
+    if (validEndpointIds.size > 0) {
+      this.hostGeneratedTests = this.hostGeneratedTests.filter((t) =>
+        validEndpointIds.has(t.endpointId)
+      );
+    }
+
+    const projected = this.hostGeneratedTests.map((t) => this.toTestCaseViewItem(t));
+    const existing = this.state.testGenerationSummary;
+    const byCategory = existing?.byCategory ?? {
+      "valid-baseline": 0,
+      "smoke-inferred": 0,
+      "missing-required-query": 0,
+      "missing-required-header": 0,
+      "invalid-param-type": 0,
+      "invalid-enum-value": 0,
+      "missing-body-field": 0,
+      "invalid-body-field-type": 0,
+      "missing-auth": 0,
+      "invalid-auth": 0,
+      "boundary-numeric-violation": 0,
+      "boundary-string-violation": 0,
+    };
+
+    const nextSummary: TestGenerationSummary = {
+      totalEndpointsProcessed: new Set(projected.map((t) => t.endpointId)).size,
+      totalTestsGenerated: projected.length,
+      readyForExecutionCount: projected.filter((t) => t.readyForExecution).length,
+      requiresConfigurationCount: projected.filter((t) => t.requiresConfiguration)
+        .length,
+      mutatingMethodTestCount: projected.filter((t) => t.mutatingMethod).length,
+      confirmedConfidenceCount: projected.filter((t) => t.confidence === "confirmed")
+        .length,
+      inferredConfidenceCount: projected.filter((t) => t.confidence === "inferred")
+        .length,
+      truncated: existing?.truncated ?? false,
+      byCategory,
+    };
+
+    this.state = {
+      ...this.state,
+      generatedTests: projected,
+      testGenerationSummary: nextSummary,
+    };
+  }
+
+  private toTestCaseViewItem(tc: GeneratedTestCase): TestCaseViewItem {
+    const configured = this.configuredTestInputsByEndpoint[tc.endpointId];
+    const authReadiness = this.evaluateTestCaseAuthReadiness(tc);
+    const effectiveMissing =
+      authReadiness === "configured"
+        ? tc.missingRequiredInputs.filter((m) => m.kind !== "auth-credential")
+        : tc.missingRequiredInputs;
+    const effectiveRequiresConfig = effectiveMissing.length > 0;
+    return {
+      id: tc.id,
+      endpointId: tc.endpointId,
+      method: tc.method,
+      pathTemplate: tc.path,
+      name: tc.name,
+      description: tc.description,
+      category: tc.category,
+      variant: tc.variant,
+      confidence: tc.confidence,
+      mutatingMethod: tc.mutatingMethod,
+      requiresExecutionAuthorization: tc.requiresExecutionAuthorization,
+      requiresConfiguration: effectiveRequiresConfig,
+      readyForExecution: !effectiveRequiresConfig,
+      authReadiness,
+      missingRequiredInputs: effectiveMissing,
+      unsupportedMetadata: tc.unsupportedMetadata,
+      contractWarnings: tc.contractWarnings,
+      hasConfiguredInputs: Boolean(
+        configured && Object.keys(configured).length > 0
+      ),
+      assertions: tc.assertions.map((a) => ({
+        id: a.id,
+        type: a.type,
+        provenance: a.provenance,
+        strict: a.strict,
+        description: a.description,
+        partialValidation: a.partialValidation,
+      })),
+    };
+  }
+
+  private toTestRunViewSummary(
+    run: TestRunSummary,
+    isHistorical = false
+  ): TestRunViewSummary {
+    const validIds = new Set(this.state.endpoints.map((e) => e.id));
+    const staleEndpointIds = Array.from(
+      new Set(
+        run.results
+          .map((r) => r.endpointId)
+          .filter((epId) => !validIds.has(epId))
+      )
+    );
+    return {
+      runId: run.runId,
+      scope: run.scope,
+      workspaceFolder: run.workspaceFolder,
+      targetOrigin: run.targetOrigin,
+      status: run.status,
+      startedAt: run.startedAt,
+      completedAt: run.completedAt,
+      durationMs: run.durationMs,
+      allowMutatingMethods: run.allowMutatingMethods,
+      totalSelected: run.totalSelected,
+      totalExecutableLimitReached: run.totalExecutableLimitReached,
+      counts: { ...run.counts },
+      diagnostics: [...run.diagnostics],
+      results: [...run.results],
+      isHistorical,
+      staleEndpointIds,
+    };
+  }
+
+  private toSecurityScanViewFromLive(
+    scan: SecurityScanSummary
+  ): SecurityScanViewSummary {
+    const scoreSummary = calculateObservedSecurityScore(scan);
+    return {
+      scanId: scan.scanId,
+      scope: scan.scope,
+      workspaceFolder: scan.workspaceFolder,
+      targetOrigin: scan.targetOrigin,
+      status: scan.status,
+      startedAt: scan.startedAt,
+      completedAt: scan.completedAt,
+      durationMs: scan.durationMs,
+      allowMutatingMethods: scan.allowMutatingMethods,
+      planTruncated: scan.planTruncated,
+      budgetTruncated: scan.budgetTruncated,
+      scopeUnknown: Boolean(scan.scopeUnknown),
+      httpRequestsUsed: scan.httpRequestsUsed,
+      httpRequestBudget: scan.httpRequestBudget,
+      counts: scan.counts,
+      results: scan.results.map((r) => ({
+        planId: r.planId,
+        checkId: r.checkId,
+        category: r.category,
+        endpointId: r.endpointId,
+        method: r.method,
+        pathTemplate: r.pathTemplate,
+        outcome: r.outcome,
+        executedNetworkRequest: r.executedNetworkRequest,
+        conclusive: r.conclusive,
+        severity: r.severity,
+        confidence: r.confidence,
+        evidenceCodes: [...r.evidenceCodes],
+        httpStatus: r.httpStatus,
+        transportErrorCode: r.transportErrorCode,
+        durationMs: r.durationMs,
+      })),
+      findings: [...scan.findings],
+      diagnostics: [...scan.diagnostics],
+      scoreSummary,
+      stale: false,
+      isHistorical: false,
+    };
+  }
+
+  private toSecurityScanViewFromPersisted(
+    record: PersistedSecurityScanRecord,
+    isHistorical = true
+  ): SecurityScanViewSummary {
+    const reconstructed: SecurityFinding[] = record.findings.map(
+      reconstructSecurityFinding
+    );
+    return {
+      scanId: record.scanId,
+      scope: record.scope,
+      workspaceFolder: record.workspaceFolder,
+      targetOrigin: record.targetOrigin,
+      status: record.status,
+      startedAt: record.startedAt,
+      completedAt: record.completedAt,
+      durationMs: record.durationMs,
+      allowMutatingMethods: record.allowMutatingMethods,
+      planTruncated: record.planTruncated,
+      budgetTruncated: record.budgetTruncated,
+      scopeUnknown: record.scopeUnknown,
+      httpRequestsUsed: record.httpRequestsUsed,
+      httpRequestBudget: record.httpRequestBudget,
+      counts: record.counts,
+      results: [...record.results],
+      findings: reconstructed,
+      diagnostics: record.diagnosticCodes.map((code) => ({
+        code,
+        severity: "info",
+        message: `Historical scan recorded diagnostic ${code}.`,
+      })),
+      scoreSummary: record.scoreSummary,
+      stale: record.stale,
+      isHistorical,
+      findingsTruncated: record.findingsTruncated,
+      checkResultsTruncated: record.checkResultsTruncated,
+    };
+  }
+
+  private async reloadTestHistoryInternal(): Promise<void> {
+    const validIds = new Set(this.state.endpoints.map((e) => e.id));
+    const persisted = await this.testStorage.loadState(
+      this.workspaceScopeId,
+      validIds.size > 0 ? validIds : undefined
+    );
+    this.state = {
+      ...this.state,
+      testRunHistory: persisted.runs,
+    };
+  }
+
+  private async reloadSecurityStateInternal(): Promise<void> {
+    const currentOrigin = new URL(this.state.baseUrl).origin;
+    const sigs =
+      this.state.endpoints.length > 0
+        ? this.getCurrentEndpointSignatures()
+        : undefined;
+    const [latest, history] = await Promise.all([
+      this.securityStorage.loadLatestScanForTarget(
+        this.workspaceScopeId,
+        currentOrigin,
+        undefined,
+        sigs
+      ),
+      this.securityStorage.loadScanHistory(this.workspaceScopeId, {
+        targetOrigin: currentOrigin,
+        endpointSignatures: sigs,
+      }),
+    ]);
+
+    const selectedScan = latest.scan;
+    this.state = {
+      ...this.state,
+      securityScanHistory: history.scans,
+      latestSecurityScan: selectedScan
+        ? this.toSecurityScanViewFromPersisted(selectedScan, true)
+        : undefined,
+      securityScore: selectedScan
+        ? selectedScan.scoreSummary
+        : calculateObservedSecurityScore(null),
+      selectedHistoricalSecurityScanId: selectedScan?.scanId,
+    };
+  }
+
+  private resolveTargetEndpointsForScope(
+    scope: "endpoint" | "selected" | "workspace",
+    endpointId?: string,
+    endpointIds?: string[]
+  ): { ok: true; endpoints: DiscoveredEndpoint[] } | { ok: false; message: string } {
+    if (this.state.endpoints.length === 0) {
+      return {
+        ok: false,
+        message: "No endpoints discovered yet. Scan workspace or import an OpenAPI spec first.",
+      };
+    }
+
+    if (scope === "endpoint") {
+      const targetId = endpointId ?? this.state.selectedEndpointId;
+      if (!targetId) {
+        return { ok: false, message: "No endpoint is currently selected." };
+      }
+      const match = this.state.endpoints.find((e) => e.id === targetId);
+      if (!match) {
+        return {
+          ok: false,
+          message: `Endpoint "${targetId}" is stale or missing from discovered catalog.`,
+        };
+      }
+      return { ok: true, endpoints: [match] };
+    }
+
+    if (scope === "selected") {
+      if (!endpointIds || endpointIds.length === 0) {
+        return {
+          ok: false,
+          message: "Select at least one endpoint for scoped execution.",
+        };
+      }
+      const resolved: DiscoveredEndpoint[] = [];
+      for (const id of endpointIds) {
+        const match = this.state.endpoints.find((e) => e.id === id);
+        if (!match) {
+          return {
+            ok: false,
+            message: `Referenced endpoint "${id}" is not in the current catalog.`,
+          };
+        }
+        resolved.push(match);
+      }
+      return { ok: true, endpoints: resolved };
+    }
+
+    return { ok: true, endpoints: [...this.state.endpoints] };
+  }
+
+  private handleGenerateTests(payload: {
+    scope: "endpoint" | "selected" | "workspace";
+    endpointIds?: string[];
+  }): void {
+    const resolved = this.resolveTargetEndpointsForScope(
+      payload.scope,
+      payload.scope === "endpoint" ? payload.endpointIds?.[0] : undefined,
+      payload.endpointIds
+    );
+    if (!resolved.ok) {
+      this.emit({
+        type: "error",
+        payload: { code: "INVALID_REQUEST", message: resolved.message },
+      });
+      return;
+    }
+
+    const genResult = generateDeterministicTests(resolved.endpoints, {
+      configuredInputsByEndpoint: this.configuredTestInputsByEndpoint,
+    });
+
+    if (payload.scope === "workspace") {
+      this.hostGeneratedTests = genResult.tests;
+    } else {
+      const targetEndpointIds = new Set(resolved.endpoints.map((e) => e.id));
+      const preserved = this.hostGeneratedTests.filter(
+        (t) => !targetEndpointIds.has(t.endpointId)
+      );
+      this.hostGeneratedTests = [...preserved, ...genResult.tests];
+    }
+
+    const projected = this.hostGeneratedTests.map((t) =>
+      this.toTestCaseViewItem(t)
+    );
+    const summary: TestGenerationSummary = {
+      totalEndpointsProcessed: resolved.endpoints.length,
+      totalTestsGenerated: projected.length,
+      readyForExecutionCount: projected.filter((t) => t.readyForExecution).length,
+      requiresConfigurationCount: projected.filter((t) => t.requiresConfiguration)
+        .length,
+      mutatingMethodTestCount: projected.filter((t) => t.mutatingMethod).length,
+      confirmedConfidenceCount: projected.filter((t) => t.confidence === "confirmed")
+        .length,
+      inferredConfidenceCount: projected.filter((t) => t.confidence === "inferred")
+        .length,
+      truncated: genResult.summary.truncated,
+      byCategory: genResult.summary.byCategory,
+    };
+
+    this.state = {
+      ...this.state,
+      generatedTests: projected,
+      testGenerationSummary: summary,
+      testGenerationDiagnostics: genResult.diagnostics,
+    };
+
+    void this.testStorage.saveGeneratedReferences(
+      this.workspaceScopeId,
+      this.hostGeneratedTests,
+      [
+        {
+          workspaceFolder: resolved.endpoints[0]?.workspaceFolder ?? "workspace",
+          totalGenerated: this.hostGeneratedTests.length,
+          generatedAt: genResult.generatedAt,
+        },
+      ]
+    );
+
+    this.emitStateSync();
+  }
+
+  private collectAuthFieldNamesForEndpoint(
+    endpoint: DiscoveredEndpoint
+  ): Set<string> {
+    const names = new Set<string>();
+    const contract = endpoint.openapiContract;
+    if (contract) {
+      for (const alt of contract.securityAlternatives) {
+        for (const scheme of alt) {
+          if (scheme.headerOrParamName) {
+            names.add(scheme.headerOrParamName.trim().toLowerCase());
+          }
+          if (scheme.name) {
+            names.add(scheme.name.trim().toLowerCase());
+          }
+        }
+      }
+      for (const param of contract.parameters) {
+        if (
+          param.location === "header" &&
+          (param.name.toLowerCase() === "authorization" ||
+            param.name.toLowerCase() === "cookie")
+        ) {
+          names.add(param.name.trim().toLowerCase());
+        }
+      }
+    }
+    if (this.state.requestConfig.auth.type === "apiKey") {
+      names.add(this.state.requestConfig.auth.headerName.trim().toLowerCase());
+    }
+    return names;
+  }
+
+  private handleConfigureTestInputs(payload: {
+    endpointId: string;
+    inputs: Record<string, string>;
+    regenerate?: boolean;
+  }): void {
+    const endpoint = this.state.endpoints.find((e) => e.id === payload.endpointId);
+    if (!endpoint) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "INVALID_REQUEST",
+          message: "Cannot configure inputs for an unknown or stale endpoint.",
+        },
+      });
+      return;
+    }
+
+    const contractAuthFields = this.collectAuthFieldNamesForEndpoint(endpoint);
+    for (const rawKey of Object.keys(payload.inputs)) {
+      const normalized = rawKey.trim().toLowerCase();
+      const shortName = normalized.includes(".")
+        ? normalized.slice(normalized.lastIndexOf(".") + 1)
+        : normalized;
+      if (contractAuthFields.has(normalized) || contractAuthFields.has(shortName)) {
+        this.emit({
+          type: "error",
+          payload: {
+            code: "INVALID_REQUEST",
+            message: `Input "${rawKey}" matches an authentication parameter on this endpoint. Configure credentials via SecretStorage prompts in the Authentication tab instead.`,
+          },
+        });
+        return;
+      }
+    }
+
+    this.configuredTestInputsByEndpoint = {
+      ...this.configuredTestInputsByEndpoint,
+      [payload.endpointId]: { ...payload.inputs },
+    };
+
+    this.state = {
+      ...this.state,
+      configuredTestInputsByEndpoint: { ...this.configuredTestInputsByEndpoint },
+    };
+
+    if (payload.regenerate !== false) {
+      this.handleGenerateTests({
+        scope: "endpoint",
+        endpointIds: [payload.endpointId],
+      });
+      return;
+    }
+
+    this.emitStateSync();
+  }
+
+  private resolveAuthForBackgroundExecution(
+    override?: AuthenticationConfiguration
+  ): AuthenticationConfiguration | undefined {
+    if (override && override.type !== "none") {
+      return override;
+    }
+    if (this.state.requestConfig.auth.type !== "none") {
+      return this.state.requestConfig.auth;
+    }
+    const firstActive = this.state.authSecretStatuses[0];
+    if (!firstActive) return undefined;
+    if (firstActive.type === "bearer") {
+      return { type: "bearer", secretKeyId: firstActive.scopeKey };
+    }
+    if (firstActive.type === "basic" && firstActive.username) {
+      return {
+        type: "basic",
+        username: firstActive.username,
+        secretKeyId: firstActive.scopeKey,
+      };
+    }
+    if (firstActive.type === "apiKey" && firstActive.headerName && firstActive.location) {
+      return {
+        type: "apiKey",
+        headerName: firstActive.headerName,
+        location: firstActive.location,
+        secretKeyId: firstActive.scopeKey,
+      };
+    }
+    return undefined;
+  }
+
+  private async handleRunTests(payload: {
+    scope: TestRunScope;
+    endpointId?: string;
+    endpointIds?: string[];
+    testIds?: string[];
+    allowMutatingMethods?: boolean;
+    configuredAuth?: AuthenticationConfiguration;
+    maxLatencyMs?: number;
+  }): Promise<void> {
+    this.refreshWorkspaceContext();
+    if (!this.state.workspaceTrusted) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "UNTRUSTED_WORKSPACE",
+          message: "Automated test execution is disabled in untrusted workspaces.",
+        },
+      });
+      return;
+    }
+
+    if (this.activeBackgroundJob || this.activeRequests.size > 0) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "CONCURRENT_RUN_BLOCKED",
+          message:
+            "Another HTTP request, test run, or security scan is already active.",
+        },
+      });
+      return;
+    }
+
+    const baseCheck = validateLoopbackBaseUrl(this.state.baseUrl);
+    if (!baseCheck.valid || !baseCheck.url) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "POLICY_VIOLATION",
+          message: baseCheck.error || "Target base URL violates loopback policy.",
+        },
+      });
+      return;
+    }
+    const targetOrigin = baseCheck.url.origin;
+
+    // Select & validate test IDs against host catalog
+    let selectedTests: GeneratedTestCase[];
+    if (payload.scope === "single" || payload.scope === "selected") {
+      const reqIds = payload.testIds ?? [];
+      if (reqIds.length === 0) {
+        this.emit({
+          type: "error",
+          payload: {
+            code: "INVALID_REQUEST",
+            message: "Select at least one generated test case to run.",
+          },
+        });
+        return;
+      }
+      selectedTests = [];
+      for (const tid of reqIds) {
+        const match = this.hostGeneratedTests.find((t) => t.id === tid);
+        if (!match) {
+          this.emit({
+            type: "error",
+            payload: {
+              code: "INVALID_REQUEST",
+              message: `Test case "${tid}" does not belong to the active generated suite.`,
+            },
+          });
+          return;
+        }
+        selectedTests.push(match);
+      }
+    } else if (payload.scope === "endpoint") {
+      const targetEpId = payload.endpointId ?? this.state.selectedEndpointId;
+      if (!targetEpId || !this.state.endpoints.some((e) => e.id === targetEpId)) {
+        this.emit({
+          type: "error",
+          payload: {
+            code: "INVALID_REQUEST",
+            message: "Referenced endpoint is missing or stale in catalog.",
+          },
+        });
+        return;
+      }
+      selectedTests = this.hostGeneratedTests.filter(
+        (t) => t.endpointId === targetEpId
+      );
+    } else {
+      selectedTests = [...this.hostGeneratedTests];
+    }
+
+    if (selectedTests.length === 0) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "INVALID_REQUEST",
+          message: "No generated tests match the selected scope. Generate tests first.",
+        },
+      });
+      return;
+    }
+
+    const allowMutating = Boolean(payload.allowMutatingMethods);
+    const estimatedExecutable = selectedTests.filter(
+      (t) => !t.mutatingMethod || allowMutating
+    ).length;
+
+    if (estimatedExecutable > MAX_EXECUTABLE_CASES_PER_RUN) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "SUITE_TOO_LARGE",
+          message: `Selection contains ${estimatedExecutable} executable tests, exceeding the ${MAX_EXECUTABLE_CASES_PER_RUN}-test per-run safety cap. Select a single endpoint or smaller subset.`,
+        },
+      });
+      return;
+    }
+
+    const generation = this.jobGeneration;
+    const jobId = `job_test_${Date.now()}`;
+    const abortController = new AbortController();
+    this.activeBackgroundJob = {
+      kind: "automated-tests",
+      jobId,
+      generation,
+      origin: targetOrigin,
+      controller: abortController,
+    };
+
+    const workspaceFolder = selectedTests[0].workspaceFolder;
+    this.state = {
+      ...this.state,
+      activeJob: {
+        kind: "automated-tests",
+        jobId,
+        status: "running",
+        label: `Authorizing automated tests against ${targetOrigin}...`,
+      },
+    };
+    this.emitStateSync();
+
+    try {
+      // Explicit target authorization confirmation while job ownership lock prevents overlap
+      const mutatingNotice = allowMutating
+        ? "Mutating HTTP methods (POST/PUT/PATCH/DELETE) ARE enabled — every mutating request will still require an individual native confirmation prompt."
+        : "POST/PUT/PATCH/DELETE tests are excluded by default.";
+      const authorized = await this.deps.env.confirmModal({
+        message: `Authorize Automated API Tests against ${targetOrigin}?`,
+        detail: `Scope: ${payload.scope} (${selectedTests.length} selected, ~${estimatedExecutable} requests).\n${mutatingNotice}\nNote: Even read-only HTTP methods (GET/HEAD/OPTIONS) may trigger side effects on non-compliant servers. Confirm this target is an authorized or disposable local environment.`,
+        confirmLabel: "Run Authorized Tests",
+      });
+      if (
+        !authorized ||
+        this.disposed ||
+        generation !== this.jobGeneration ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+
+      // Re-check trust and origin after async modal confirmation
+      this.refreshWorkspaceContext();
+      if (
+        !this.state.workspaceTrusted ||
+        this.activeRequests.size > 0 ||
+        new URL(this.state.baseUrl).origin !== targetOrigin
+      ) {
+        return;
+      }
+
+      this.state = {
+        ...this.state,
+        activeJob: {
+          kind: "automated-tests",
+          jobId,
+          status: "running",
+          label: `Running ${selectedTests.length} automated test(s) against ${targetOrigin}`,
+        },
+      };
+      this.emitStateSync();
+
+      const configuredAuth = this.resolveAuthForBackgroundExecution(
+        payload.configuredAuth
+      );
+      const summary = await this.testRunner.runSuite({
+        tests: selectedTests,
+        endpoints: this.state.endpoints,
+        options: {
+          scope: payload.scope,
+          baseUrl: this.state.baseUrl,
+          workspaceId: this.workspaceScopeId,
+          workspaceFolder,
+          allowMutatingMethods: allowMutating,
+          configuredAuth,
+          maxLatencyMs: payload.maxLatencyMs,
+          signal: abortController.signal,
+          onProgress: (progress) => {
+            if (this.disposed || generation !== this.jobGeneration) return;
+            if (this.state.activeJob?.jobId === jobId) {
+              this.state = {
+                ...this.state,
+                activeJob: { ...this.state.activeJob, testProgress: progress },
+              };
+            }
+            this.emit({
+              type: "testProgressUpdated",
+              payload: { progress },
+            });
+          },
+        },
+      });
+
+      if (this.disposed || generation !== this.jobGeneration) {
+        return;
+      }
+
+      await this.testStorage.saveTestRun(this.workspaceScopeId, summary);
+      await this.reloadTestHistoryInternal();
+
+      this.state = {
+        ...this.state,
+        activeJob: undefined,
+        latestTestRun: this.toTestRunViewSummary(summary, false),
+        selectedHistoricalTestRunId: summary.runId,
+      };
+      this.emitStateSync();
+    } catch (err: unknown) {
+      if (this.disposed || generation !== this.jobGeneration) return;
+      this.state = { ...this.state, activeJob: undefined };
+      this.emit({
+        type: "error",
+        payload: {
+          code: "EXECUTION_ERROR",
+          message: sanitizeErrorMessage(
+            err instanceof Error ? err.message : "Automated test run failed."
+          ),
+        },
+      });
+      this.emitStateSync();
+    } finally {
+      if (this.activeBackgroundJob?.jobId === jobId) {
+        this.activeBackgroundJob = null;
+        if (this.state.activeJob?.jobId === jobId) {
+          this.state = { ...this.state, activeJob: undefined };
+          this.emitStateSync();
+        }
+      }
+    }
+  }
+
+  private async handleRunSecurityScan(payload: {
+    scope: "endpoint" | "selected" | "workspace";
+    endpointId?: string;
+    endpointIds?: string[];
+    categories?: SecurityCheckCategory[];
+    allowMutatingMethods?: boolean;
+    configuredAuth?: AuthenticationConfiguration;
+  }): Promise<void> {
+    this.refreshWorkspaceContext();
+    if (!this.state.workspaceTrusted) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "UNTRUSTED_WORKSPACE",
+          message: "Security scans are disabled in untrusted workspaces.",
+        },
+      });
+      return;
+    }
+
+    if (this.activeBackgroundJob || this.activeRequests.size > 0) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "CONCURRENT_RUN_BLOCKED",
+          message:
+            "Another HTTP request, test run, or security scan is already active.",
+        },
+      });
+      return;
+    }
+
+    const resolved = this.resolveTargetEndpointsForScope(
+      payload.scope,
+      payload.endpointId,
+      payload.endpointIds
+    );
+    if (!resolved.ok) {
+      this.emit({
+        type: "error",
+        payload: { code: "INVALID_REQUEST", message: resolved.message },
+      });
+      return;
+    }
+
+    const baseCheck = validateLoopbackBaseUrl(this.state.baseUrl);
+    if (!baseCheck.valid || !baseCheck.url) {
+      this.emit({
+        type: "error",
+        payload: {
+          code: "POLICY_VIOLATION",
+          message: baseCheck.error || "Target base URL violates loopback policy.",
+        },
+      });
+      return;
+    }
+    const targetOrigin = baseCheck.url.origin;
+    const allowMutating = Boolean(payload.allowMutatingMethods);
+    const workspaceFolder = resolved.endpoints[0].workspaceFolder;
+
+    const sensitiveMap: Record<string, boolean> = {};
+    for (const id of this.sensitiveEndpointIds) {
+      sensitiveMap[id] = true;
+    }
+
+    // Dry-run deterministic plan without network I/O to report exact scope & estimated request count
+    const planPreview = planSecurityChecks(resolved.endpoints, {
+      scope: payload.scope,
+      baseUrl: this.state.baseUrl,
+      workspaceId: this.workspaceScopeId,
+      workspaceFolder,
+      categories: payload.categories,
+      allowMutatingMethods: allowMutating,
+      configuredInputsByEndpoint: this.configuredTestInputsByEndpoint,
+      endpointAuthPolicies: this.endpointAuthPolicies,
+    });
+    const estimatedRequests = Math.min(
+      planPreview.checks.filter((c) => c.applicability === "applicable").length,
+      MAX_SECURITY_HTTP_REQUESTS
+    );
+
+    const generation = this.jobGeneration;
+    const jobId = `job_sec_${Date.now()}`;
+    const abortController = new AbortController();
+    this.activeBackgroundJob = {
+      kind: "security-scan",
+      jobId,
+      generation,
+      origin: targetOrigin,
+      controller: abortController,
+    };
+
+    this.state = {
+      ...this.state,
+      activeJob: {
+        kind: "security-scan",
+        jobId,
+        status: "running",
+        label: `Authorizing security scan against ${targetOrigin}...`,
+      },
+    };
+    this.emitStateSync();
+
+    try {
+      const mutatingNotice = allowMutating
+        ? "Mutating HTTP methods (POST/PUT/PATCH/DELETE) ARE enabled — every mutating request requires individual native confirmation."
+        : "POST/PUT/PATCH/DELETE checks are excluded by default.";
+      const authorized = await this.deps.env.confirmModal({
+        message: `Authorize Security Scan against ${targetOrigin}?`,
+        detail: `Scope: ${payload.scope} (${resolved.endpoints.length} endpoint(s), ~${estimatedRequests} max HTTP probe(s)).\n${mutatingNotice}\nNote: Even read-only HTTP methods may have server side effects. Confirm ${targetOrigin} is an authorized or disposable local test target.`,
+        confirmLabel: "Run Authorized Scan",
+      });
+      if (
+        !authorized ||
+        this.disposed ||
+        generation !== this.jobGeneration ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+
+      this.refreshWorkspaceContext();
+      if (
+        !this.state.workspaceTrusted ||
+        this.activeRequests.size > 0 ||
+        new URL(this.state.baseUrl).origin !== targetOrigin
+      ) {
+        return;
+      }
+
+      this.state = {
+        ...this.state,
+        activeJob: {
+          kind: "security-scan",
+          jobId,
+          status: "running",
+          label: `Scanning ${resolved.endpoints.length} endpoint(s) on ${targetOrigin}`,
+        },
+      };
+      this.emitStateSync();
+
+      const configuredAuth = this.resolveAuthForBackgroundExecution(
+        payload.configuredAuth
+      );
+      const summary = await this.securityRunner.runScan({
+        endpoints: resolved.endpoints,
+        options: {
+          scope: payload.scope,
+          baseUrl: this.state.baseUrl,
+          workspaceId: this.workspaceScopeId,
+          workspaceFolder,
+          categories: payload.categories,
+          allowMutatingMethods: allowMutating,
+          configuredInputsByEndpoint: this.configuredTestInputsByEndpoint,
+          endpointAuthPolicies: this.endpointAuthPolicies,
+          configuredAuth,
+          sensitiveEndpoints: sensitiveMap,
+          signal: abortController.signal,
+          onProgress: (progress) => {
+            if (this.disposed || generation !== this.jobGeneration) return;
+            if (this.state.activeJob?.jobId === jobId) {
+              this.state = {
+                ...this.state,
+                activeJob: { ...this.state.activeJob, securityProgress: progress },
+              };
+            }
+            this.emit({
+              type: "securityProgressUpdated",
+              payload: { progress },
+            });
+          },
+        },
+      });
+
+      if (this.disposed || generation !== this.jobGeneration) {
+        return;
+      }
+
+      const liveView = this.toSecurityScanViewFromLive(summary);
+      await this.securityStorage.saveScan(this.workspaceScopeId, summary);
+
+      const sigs = this.getCurrentEndpointSignatures();
+      const history = await this.securityStorage.loadScanHistory(
+        this.workspaceScopeId,
+        { targetOrigin, endpointSignatures: sigs }
+      );
+
+      this.state = {
+        ...this.state,
+        activeJob: undefined,
+        latestSecurityScan: liveView,
+        securityScore: liveView.scoreSummary,
+        securityScanHistory: history.scans,
+        selectedHistoricalSecurityScanId: summary.scanId,
+      };
+      this.emitStateSync();
+    } catch (err: unknown) {
+      if (this.disposed || generation !== this.jobGeneration) return;
+      this.state = { ...this.state, activeJob: undefined };
+      this.emit({
+        type: "error",
+        payload: {
+          code: "EXECUTION_ERROR",
+          message: sanitizeErrorMessage(
+            err instanceof Error ? err.message : "Security scan failed."
+          ),
+        },
+      });
+      this.emitStateSync();
+    } finally {
+      if (this.activeBackgroundJob?.jobId === jobId) {
+        this.activeBackgroundJob = null;
+        if (this.state.activeJob?.jobId === jobId) {
+          this.state = { ...this.state, activeJob: undefined };
+          this.emitStateSync();
+        }
+      }
+    }
+  }
+
+  private async handleSelectHistoricalRun(
+    kind: "test" | "security",
+    runId: string
+  ): Promise<void> {
+    if (kind === "test") {
+      await this.reloadTestHistoryInternal();
+      const record = (this.state.testRunHistory ?? []).find(
+        (r) => r.runId === runId
+      );
+      if (!record) {
+        this.emit({
+          type: "error",
+          payload: { code: "INVALID_REQUEST", message: `Historical test run "${runId}" not found.` },
+        });
+        return;
+      }
+      const validIds = new Set(this.state.endpoints.map((e) => e.id));
+      const staleEndpointIds = Array.from(
+        new Set(record.results.map((r) => r.endpointId).filter((id) => !validIds.has(id)))
+      );
+      const historicalView: TestRunViewSummary = {
+        runId: record.runId,
+        scope: record.scope,
+        workspaceFolder: record.workspaceFolder,
+        targetOrigin: record.targetOrigin,
+        status: record.status,
+        startedAt: record.startedAt,
+        completedAt: record.completedAt,
+        durationMs: record.durationMs,
+        allowMutatingMethods: record.allowMutatingMethods,
+        totalSelected: record.counts.total,
+        totalExecutableLimitReached: record.totalExecutableLimitReached,
+        counts: record.counts,
+        diagnostics: record.diagnosticCodes.map((code) => ({
+          code,
+          severity: "info",
+          message: `Historical diagnostic: ${code}`,
+        })),
+        results: record.results.map((r) => ({
+          testCaseId: r.testCaseId,
+          endpointId: r.endpointId,
+          workspaceFolder: record.workspaceFolder,
+          method: r.method,
+          pathTemplate: r.pathTemplate,
+          category: r.category,
+          variant: r.variant,
+          confidence: r.confidence,
+          status: r.status,
+          startedAt: record.startedAt,
+          completedAt: record.completedAt,
+          durationMs: r.durationMs,
+          httpStatus: r.httpStatus,
+          httpLatencyMs: r.httpLatencyMs,
+          responseSizeBytes: r.responseSizeBytes,
+          skipCode: r.skipCode,
+          transportErrorCode: r.transportErrorCode,
+          assertionSummary: r.assertionSummary,
+          assertions: r.assertions.map((a) => ({
+            assertionId: a.assertionId,
+            type: a.type,
+            provenance: a.provenance,
+            strict: a.strict,
+            outcome: a.outcome,
+            message: `${a.type} (${a.provenance}): ${a.outcome}`,
+            diagnostics: a.diagnosticCodes.map((code) => ({
+              code,
+              severity: a.outcome === "failed" ? "error" : "info",
+              message: code,
+            })),
+          })),
+          diagnostics: [],
+        })),
+        isHistorical: true,
+        staleEndpointIds,
+      };
+      this.state = {
+        ...this.state,
+        selectedHistoricalTestRunId: record.runId,
+        latestTestRun: historicalView,
+      };
+      this.emitStateSync();
+      return;
+    }
+
+    const sigs =
+      this.state.endpoints.length > 0
+        ? this.getCurrentEndpointSignatures()
+        : undefined;
+    const currentOrigin = new URL(this.state.baseUrl).origin;
+    const history = await this.securityStorage.loadScanHistory(
+      this.workspaceScopeId,
+      { targetOrigin: currentOrigin, endpointSignatures: sigs }
+    );
+    const scanRecord = history.scans.find((s) => s.scanId === runId);
+    if (!scanRecord) {
+      this.emit({
+        type: "error",
+        payload: { code: "INVALID_REQUEST", message: `Historical security scan "${runId}" not found.` },
+      });
+      return;
+    }
+    this.state = {
+      ...this.state,
+      securityScanHistory: history.scans,
+      selectedHistoricalSecurityScanId: scanRecord.scanId,
+      latestSecurityScan: this.toSecurityScanViewFromPersisted(scanRecord, true),
+      securityScore: scanRecord.scoreSummary,
+    };
+    this.emitStateSync();
+  }
+
+  private async handleLoadSecurityFindings(scanId?: string): Promise<void> {
+    if (scanId) {
+      await this.handleSelectHistoricalRun("security", scanId);
+      return;
+    }
+    await this.reloadSecurityStateInternal();
+    this.syncGeneratedTestsProjection();
+    this.emitStateSync();
+  }
+
+  private async handleClearTestHistory(): Promise<void> {
+    if ((this.state.testRunHistory?.length ?? 0) === 0 && !this.state.latestTestRun) {
+      return;
+    }
+    const confirmed = await this.deps.env.confirmModal({
+      message: "Clear automated test run history for this workspace?",
+      detail:
+        "Removes persisted automated test run records and references. Manual API request history is unaffected.",
+      confirmLabel: "Clear Test History",
+    });
+    if (!confirmed) return;
+
+    await this.testStorage.clear(this.workspaceScopeId);
+    this.state = {
+      ...this.state,
+      testRunHistory: [],
+      latestTestRun: undefined,
+      selectedHistoricalTestRunId: undefined,
+    };
+    this.emitStateSync();
+  }
+
+  private async handleClearSecurityHistory(): Promise<void> {
+    if (
+      (this.state.securityScanHistory?.length ?? 0) === 0 &&
+      !this.state.latestSecurityScan
+    ) {
+      return;
+    }
+    const confirmed = await this.deps.env.confirmModal({
+      message: "Clear local security scan history for this workspace?",
+      detail:
+        "Removes persisted sanitized security scan records and findings from extension storage.",
+      confirmLabel: "Clear Security History",
+    });
+    if (!confirmed) return;
+
+    await this.securityStorage.clearSecurityHistory(this.workspaceScopeId);
+    this.state = {
+      ...this.state,
+      securityScanHistory: [],
+      latestSecurityScan: undefined,
+      selectedHistoricalSecurityScanId: undefined,
+      securityScore: calculateObservedSecurityScore(null),
+    };
+    this.emitStateSync();
+  }
+
+  private async handleSetEndpointSecurityPolicy(payload: {
+    endpointId: string;
+    authPolicy?: "required" | "public" | "auto";
+    sensitive?: boolean;
+  }): Promise<void> {
+    if (!this.state.endpoints.some((e) => e.id === payload.endpointId)) {
+      this.emit({
+        type: "error",
+        payload: { code: "INVALID_REQUEST", message: "Unknown endpointId." },
+      });
+      return;
+    }
+
+    if (payload.authPolicy !== undefined) {
+      const next = { ...this.endpointAuthPolicies };
+      if (payload.authPolicy === "auto") {
+        delete next[payload.endpointId];
+      } else {
+        next[payload.endpointId] = payload.authPolicy;
+      }
+      this.endpointAuthPolicies = next;
+    }
+    if (payload.sensitive !== undefined) {
+      if (payload.sensitive) {
+        this.sensitiveEndpointIds.add(payload.endpointId);
+      } else {
+        this.sensitiveEndpointIds.delete(payload.endpointId);
+      }
+    }
+
+    this.state = {
+      ...this.state,
+      endpointAuthPolicies: { ...this.endpointAuthPolicies },
+      sensitiveEndpointIds: Array.from(this.sensitiveEndpointIds),
+    };
+    await this.reloadSecurityStateInternal();
+    this.syncGeneratedTestsProjection();
+    this.emitStateSync();
   }
 }
 

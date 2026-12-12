@@ -136,6 +136,8 @@ button:focus-visible {
   font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge-neutral {
@@ -888,14 +890,17 @@ button:focus-visible {
 .reqly-table th,
 .reqly-table td {
   text-align: left;
-  padding: 5px 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
-  word-break: break-word;
+  vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .reqly-table th {
   color: var(--vscode-descriptionForeground);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 /* History List */
@@ -947,3 +952,263 @@ button:focus-visible {
   font-size: 10.5px;
   color: var(--vscode-descriptionForeground);
 }
+
+.history-row-active {
+  border-color: var(--vscode-focusBorder);
+  background-color: var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.14));
+}
+
+.badge-fail {
+  background-color: rgba(241, 76, 76, 0.18);
+  color: var(--vscode-errorForeground, #f14c4c);
+}
+
+/* Sidebar Quick Nav & Phase 3F Dashboard Sections */
+.sidebar-quick-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+}
+
+.sidebar-quick-nav .nav-active {
+  border-color: var(--vscode-focusBorder);
+  font-weight: 600;
+}
+
+.dashboard-section-tabs {
+  margin-bottom: 2px;
+}
+
+.phase3f-job-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.phase3f-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pane-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.section-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.inline-actions-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.phase3f-options-bar,
+.phase3f-filter-bar,
+.phase3f-metrics-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.checkbox-inline,
+.inline-number-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.input-compact {
+  width: 96px;
+}
+
+.phase3f-run-summary,
+.phase3f-policy-box {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.22));
+  border-radius: 4px;
+}
+
+.phase3f-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phase3f-card {
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.22));
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.phase3f-card-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.phase3f-path {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.phase3f-card-sub {
+  font-size: 11.5px;
+}
+
+.phase3f-card-details {
+  padding-top: 6px;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.assertion-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.security-score-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 10px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.24));
+  border-radius: 4px;
+  margin-bottom: 10px;
+}
+
+.security-score-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.score-number {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.score-denom,
+.score-withheld {
+  font-size: 13px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.security-score-meta {
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.coverage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.coverage-card {
+  padding: 8px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.coverage-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.coverage-bar-track {
+  height: 5px;
+  width: 100%;
+  background-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.coverage-bar-fill {
+  height: 100%;
+  background-color: var(--vscode-progressBar-background, #0e70c0);
+}
+
+.finding-text {
+  margin: 2px 0;
+  font-size: 12px;
+}
+
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.kv-table-wrapper {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.reqly-table-structured .col-check-endpoint {
+  min-width: 190px;
+  overflow-wrap: anywhere;
+}
+
+.reqly-table-structured .col-category,
+.reqly-table-structured .col-outcome,
+.reqly-table-structured .col-conclusive,
+.reqly-table-structured .col-deduction-class,
+.reqly-table-structured .col-deduction-points {
+  white-space: nowrap;
+}
+
+.reqly-table-structured .col-conclusive {
+  text-align: center;
+}
+
+.reqly-table-structured .col-deduction-points {
+  text-align: right;
+}
+
+.reqly-table-structured .col-evidence {
+  min-width: 180px;
+  overflow-wrap: anywhere;
+}
+

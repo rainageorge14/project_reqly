@@ -60,6 +60,89 @@ export interface EndpointSourceReference {
   lineNumber?: number;
 }
 
+export type OpenApiSchemaPrimitiveType =
+  | "string"
+  | "number"
+  | "integer"
+  | "boolean"
+  | "object"
+  | "array"
+  | "null";
+
+export interface CompactOpenApiSchema {
+  type?: OpenApiSchemaPrimitiveType;
+  format?: string;
+  nullable?: boolean;
+  enum?: Array<string | number | boolean | null>;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  minItems?: number;
+  maxItems?: number;
+  required?: string[];
+  properties?: Record<string, CompactOpenApiSchema>;
+  items?: CompactOpenApiSchema;
+  additionalPropertiesBoolean?: boolean;
+  example?: unknown;
+  defaultValue?: unknown;
+  unsupportedKeywords?: string[];
+  truncated?: boolean;
+}
+
+export interface OpenApiParameterContract {
+  name: string;
+  location: ParameterLocation;
+  required: boolean;
+  schema?: CompactOpenApiSchema;
+  example?: unknown;
+  defaultValue?: unknown;
+}
+
+export interface OpenApiRequestBodyContract {
+  required: boolean;
+  contentType: string;
+  supportedContentTypes: string[];
+  schema?: CompactOpenApiSchema;
+  example?: unknown;
+}
+
+export interface OpenApiResponseContract {
+  statusCode: number;
+  description?: string;
+  contentType?: string;
+  supportedContentTypes?: string[];
+  schema?: CompactOpenApiSchema;
+  example?: unknown;
+}
+
+export interface OpenApiSecuritySchemeRef {
+  name: string;
+  type: string;
+  in?: string;
+  scheme?: string;
+  headerOrParamName?: string;
+  scopes?: string[];
+}
+
+export interface OpenApiOperationContract {
+  operationId?: string;
+  parameters: OpenApiParameterContract[];
+  requestBody?: OpenApiRequestBodyContract;
+  responses: OpenApiResponseContract[];
+  /**
+   * Alternative security requirements (OR across outer entries, AND within each alternative).
+   * Empty sub-array or securityExplicitlyPublic means an empty `{}` or `security: []` override.
+   */
+  securityAlternatives: OpenApiSecuritySchemeRef[][];
+  securityRequired: boolean;
+  securityExplicitlyPublic: boolean;
+  contractTruncated?: boolean;
+  contractWarnings?: string[];
+}
+
 export interface DiscoveredEndpoint {
   id: string;
   workspaceFolder: string;
@@ -85,6 +168,7 @@ export interface DiscoveredEndpoint {
   expectedStatuses?: number[];
   securityHints?: string[];
   warnings?: string[];
+  openapiContract?: OpenApiOperationContract;
 }
 
 /**

@@ -108,6 +108,40 @@ function App() {
           setLastError(undefined);
           break;
 
+        case "testProgressUpdated":
+          setHostState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  activeJob: {
+                    kind: "automated-tests",
+                    jobId: msg.payload.progress.runId,
+                    status: prev.activeJob?.status ?? "running",
+                    label: `Running automated tests (${msg.payload.progress.completedCount}/${msg.payload.progress.totalPlanned})...`,
+                    testProgress: msg.payload.progress,
+                  },
+                }
+              : prev
+          );
+          break;
+
+        case "securityProgressUpdated":
+          setHostState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  activeJob: {
+                    kind: "security-scan",
+                    jobId: msg.payload.progress.scanId,
+                    status: prev.activeJob?.status ?? "running",
+                    label: `Running security checks (${msg.payload.progress.executed}/${msg.payload.progress.planned})...`,
+                    securityProgress: msg.payload.progress,
+                  },
+                }
+              : prev
+          );
+          break;
+
         default:
           break;
       }
