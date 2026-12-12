@@ -1,8 +1,15 @@
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import * as http from "node:http";
 import * as https from "node:https";
+import {
+  buildGroundedFailurePrompt,
+  createConsentApprovalBinding,
+  validateConsentApprovalBinding,
+} from "../src/services/ai-prompt-builder";
+import { buildSanitizedFailureDigest } from "../src/services/ai-redactor";
 import {
   AI_GEMINI_SECRET_KEY,
   AiCredentialService,
@@ -60,6 +67,7 @@ describe("AI Credential Management & Namespace Isolation (Phase 4B)", () => {
     let networkCalls = 0;
     const provider = new GeminiAiProvider({
       credentialService: credService,
+      securityContext: { isWorkspaceTrusted: () => true },
       transportOverride: async () => {
         networkCalls += 1;
         return { statusCode: 200, headers: {}, bodyBuffer: Buffer.from("{}") };
@@ -130,6 +138,200 @@ describe("AI Credential Management & Namespace Isolation (Phase 4B)", () => {
     await credService.deleteApiKey("gemini");
     assert.equal(await credService.hasApiKey("gemini"), false);
     assert.equal((await credService.getProviderStatus("gemini")).modelStatus, "unverified");
+  });
+
+  it("Credential replacement invalidates consent revision", async () => {
+    const store = new InMemorySecretStore();
+    const credService = new AiCredentialService(store);
+    await credService.saveApiKey("AIzaDummyKey_ORIGINAL_123456");
+
+    const revBefore = credService.getCredentialRevision("gemini");
+    const statusBefore = await credService.getProviderStatus("gemini");
+    assert.equal(statusBefore.credentialRevision, revBefore);
+
+    const digestRes = buildSanitizedFailureDigest({
+      kind: "manual-response",
+      snapshot: {
+        snapshotId: "snap_consent_1",
+        capturedAt: "2026-12-13T00:00:00Z",
+        method: "GET",
+        pathTemplate: "/api/items",
+        status: 500,
+        latencyMs: 12,
+        sizeBytes: 64,
+        truncated: false,
+      },
+    });
+    assert.equal(digestRes.ok, true);
+    if (!digestRes.ok) return;
+    const promptRes = buildGroundedFailurePrompt(digestRes.digest);
+    assert.equal(promptRes.ok, true);
+    if (!promptRes.ok) return;
+
+    const nowMs = Date.UTC(2026, 11, 13, 0, 0, 0);
+    const bindingRes = createConsentApprovalBinding({
+      promptPackage: promptRes.promptPackage,
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      credentialRevision: revBefore,
+      target: { targetKind: "manual-response", targetId: "snap_consent_1" },
+      workspaceScope: "file:///workspace-a",
+      nowMs,
+      ttlMs: 120_000,
+    });
+    assert.equal(bindingRes.ok, true);
+    if (!bindingRes.ok) return;
+
+    // Replacing key (even via interactive prompt) rotates revision and invalidates old consent
+    await credService.saveApiKey("AIzaDummyKey_NEW_999999");
+    const revAfterSave = credService.getCredentialRevision("gemini");
+    assert.notEqual(revAfterSave, revBefore);
+
+    assert.equal(
+      validateConsentApprovalBinding(bindingRes.binding, {
+        digestFingerprint: promptRes.promptPackage.digestFingerprint,
+        promptSchemaVersion: promptRes.promptPackage.promptSchemaVersion,
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        credentialRevision: revAfterSave,
+        target: { targetKind: "manual-response", targetId: "snap_consent_1" },
+        workspaceScope: "file:///workspace-a",
+        nowMs: nowMs + 1000,
+      }).valid,
+      false
+    );
+
+    // Changing model, target, workspace, or letting TTL expire also invalidates prior consent
+    assert.equal(
+      validateConsentApprovalBinding(bindingRes.binding, {
+        digestFingerprint: promptRes.promptPackage.digestFingerprint,
+        promptSchemaVersion: promptRes.promptPackage.promptSchemaVersion,
+        provider: "gemini",
+        model: "gemini-2.5-pro",
+        credentialRevision: revBefore,
+        target: { targetKind: "manual-response", targetId: "snap_consent_1" },
+        workspaceScope: "file:///workspace-a",
+        nowMs: nowMs + 1000,
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateConsentApprovalBinding(bindingRes.binding, {
+        digestFingerprint: promptRes.promptPackage.digestFingerprint,
+        promptSchemaVersion: promptRes.promptPackage.promptSchemaVersion,
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        credentialRevision: revBefore,
+        target: { targetKind: "manual-response", targetId: "snap_consent_2" },
+        workspaceScope: "file:///workspace-a",
+        nowMs: nowMs + 1000,
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateConsentApprovalBinding(bindingRes.binding, {
+        digestFingerprint: promptRes.promptPackage.digestFingerprint,
+        promptSchemaVersion: promptRes.promptPackage.promptSchemaVersion,
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        credentialRevision: revBefore,
+        target: { targetKind: "manual-response", targetId: "snap_consent_1" },
+        workspaceScope: "file:///workspace-b",
+        nowMs: nowMs + 1000,
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateConsentApprovalBinding(bindingRes.binding, {
+        digestFingerprint: promptRes.promptPackage.digestFingerprint,
+        promptSchemaVersion: promptRes.promptPackage.promptSchemaVersion,
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        credentialRevision: revBefore,
+        target: { targetKind: "manual-response", targetId: "snap_consent_1" },
+        workspaceScope: "file:///workspace-a",
+        nowMs: nowMs + 125_000,
+      }).valid,
+      false
+    );
+  });
+
+  it("Credential deletion invalidates consent revision", async () => {
+    const store = new InMemorySecretStore();
+    const credService = new AiCredentialService(store);
+    await credService.saveApiKey("AIzaDummyKey_FOR_DELETION_TEST");
+    const revBeforeDelete = credService.getCredentialRevision("gemini");
+
+    const digestRes = buildSanitizedFailureDigest({
+      kind: "manual-response",
+      snapshot: {
+        snapshotId: "snap_del_1",
+        capturedAt: "2026-12-13T00:00:00Z",
+        method: "GET",
+        pathTemplate: "/api/items",
+        status: 500,
+        latencyMs: 12,
+        sizeBytes: 64,
+        truncated: false,
+      },
+    });
+    assert.equal(digestRes.ok, true);
+    if (!digestRes.ok) return;
+    const promptRes = buildGroundedFailurePrompt(digestRes.digest);
+    assert.equal(promptRes.ok, true);
+    if (!promptRes.ok) return;
+
+    const nowMs = Date.UTC(2026, 11, 13, 0, 0, 0);
+    const bindingRes = createConsentApprovalBinding({
+      promptPackage: promptRes.promptPackage,
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      credentialRevision: revBeforeDelete,
+      target: { targetKind: "manual-response", targetId: "snap_del_1" },
+      workspaceScope: "file:///workspace-a",
+      nowMs,
+    });
+    assert.equal(bindingRes.ok, true);
+    if (!bindingRes.ok) return;
+
+    await credService.deleteApiKey("gemini");
+    const revAfterDelete = credService.getCredentialRevision("gemini");
+    assert.notEqual(revAfterDelete, revBeforeDelete);
+    assert.equal(
+      validateConsentApprovalBinding(bindingRes.binding, {
+        digestFingerprint: promptRes.promptPackage.digestFingerprint,
+        promptSchemaVersion: promptRes.promptPackage.promptSchemaVersion,
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        credentialRevision: revAfterDelete,
+        target: { targetKind: "manual-response", targetId: "snap_del_1" },
+        workspaceScope: "file:///workspace-a",
+        nowMs: nowMs + 1000,
+      }).valid,
+      false
+    );
+  });
+
+  it("No raw credential or credential-derived hash in approval metadata", async () => {
+    const store = new InMemorySecretStore();
+    const credService = new AiCredentialService(store);
+    const rawKey = "AIzaDummySecretKey_NEVER_HASH_OR_EXPOSE_7890";
+    const keySha256 = createHash("sha256").update(rawKey).digest("hex");
+
+    await credService.saveApiKey(rawKey);
+    const rev1 = credService.getCredentialRevision("gemini");
+    const status = await credService.getProviderStatus("gemini");
+
+    // Re-saving the exact same credential still produces a distinct non-deterministic revision
+    await credService.saveApiKey(rawKey);
+    const rev2 = credService.getCredentialRevision("gemini");
+    assert.notEqual(rev1, rev2);
+
+    const metadataDump = JSON.stringify({ rev1, rev2, status });
+    assert.equal(metadataDump.includes(rawKey), false);
+    assert.equal(metadataDump.includes("AIzaDummySecretKey"), false);
+    assert.equal(metadataDump.includes(keySha256), false);
+    assert.equal(metadataDump.includes(keySha256.slice(0, 16)), false);
   });
 });
 
@@ -263,10 +465,13 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
       }) as unknown as typeof https.request;
     };
 
+    const trustedContext = { isWorkspaceTrusted: () => true };
+
     // 1. Redirect 302 rejected cleanly
     let destroyedOnRedirect = false;
     const redirectProvider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: trustedContext,
       httpsRequestOverride: buildMockHttps((_req, cb) => {
         const res = new EventEmitter() as http.IncomingMessage;
         res.statusCode = 302;
@@ -286,6 +491,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     // 2. Unsupported content-encoding rejected
     const gzipProvider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: trustedContext,
       httpsRequestOverride: buildMockHttps((_req, cb) => {
         const res = new EventEmitter() as http.IncomingMessage;
         res.statusCode = 200;
@@ -305,6 +511,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     // 3. Oversized response (> 512 KiB) aborted cleanly
     const hugeProvider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: trustedContext,
       httpsRequestOverride: buildMockHttps((_req, cb) => {
         const res = new EventEmitter() as http.IncomingMessage;
         res.statusCode = 200;
@@ -325,6 +532,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     // 4. Too many response headers (> 64) rejected cleanly
     const manyHeadersProvider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: trustedContext,
       httpsRequestOverride: buildMockHttps((_req, cb) => {
         const headers: Record<string, string> = {};
         for (let i = 0; i < 70; i++) headers[`x-h-${i}`] = "1";
@@ -343,6 +551,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     let destroyedDuringCancel = false;
     const hangingProvider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: trustedContext,
       httpsRequestOverride: buildMockHttps((req) => {
         const origDestroy = req.destroy;
         req.destroy = () => {
@@ -389,6 +598,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     let pageCalls = 0;
     const provider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: { isWorkspaceTrusted: () => true },
       transportOverride: async (opts) => {
         pageCalls += 1;
         if (opts.path.includes("pageToken=tok2")) {
@@ -472,6 +682,12 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     const store = new InMemorySecretStore();
     const creds = new AiCredentialService(store);
 
+    // Missing securityContext must fail closed (never silently authorize external requests)
+    const missingContext = new GeminiAiProvider({ credentialService: creds });
+    const rMissingCtx = await missingContext.listModels();
+    assert.equal(rMissingCtx.ok, false);
+    if (!rMissingCtx.ok) assert.equal(rMissingCtx.error.code, "AI_ACCESS_DENIED");
+
     // Untrusted workspace blocked
     const untrusted = new GeminiAiProvider({
       credentialService: creds,
@@ -482,7 +698,10 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     if (!rUntrusted.ok) assert.equal(rUntrusted.error.code, "AI_ACCESS_DENIED");
 
     // Missing key
-    const baseProvider = new GeminiAiProvider({ credentialService: creds });
+    const baseProvider = new GeminiAiProvider({
+      credentialService: creds,
+      securityContext: { isWorkspaceTrusted: () => true },
+    });
     const rMissing = await baseProvider.listModels();
     assert.equal(rMissing.ok, false);
     if (!rMissing.ok) assert.equal(rMissing.error.code, "AI_KEY_MISSING");
@@ -497,6 +716,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     ) => {
       const p = new GeminiAiProvider({
         credentialService: creds,
+        securityContext: { isWorkspaceTrusted: () => true },
         transportOverride: async () => ({
           statusCode,
           headers,
@@ -561,6 +781,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
     // TLS error & DNS network failure
     const tlsProvider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: { isWorkspaceTrusted: () => true },
       transportOverride: async () => {
         const e = new Error("bad cert") as Error & { code?: string };
         e.code = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
@@ -576,6 +797,7 @@ describe("Gemini AI Provider Transport, Discovery & Errors (Phase 4B)", () => {
 
     const netProvider = new GeminiAiProvider({
       credentialService: creds,
+      securityContext: { isWorkspaceTrusted: () => true },
       transportOverride: async () => {
         const e = new Error(`connect ENOTFOUND ${secretToken}`) as Error & { code?: string };
         e.code = "ENOTFOUND";

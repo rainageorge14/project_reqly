@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   AiModelVerificationState,
   AiProviderId,
@@ -114,10 +115,32 @@ export class AiCredentialService {
     gemini: { status: "unverified" },
   };
 
+  private revisionCounter = 0;
+
+  /**
+   * Opaque host-owned credential revisions completely independent of raw API keys or hashes.
+   */
+  private credentialRevisions: Record<AiProviderId, string> = {
+    gemini: this.createOpaqueRevision(),
+  };
+
   constructor(
     private readonly secretStore: SecretStore,
     private readonly onStateInvalidated?: (provider: AiProviderId) => void
   ) {}
+
+  private createOpaqueRevision(): string {
+    this.revisionCounter += 1;
+    return `credrev_${this.revisionCounter}_${randomUUID()}`;
+  }
+
+  private rotateCredentialRevision(provider: AiProviderId = "gemini"): void {
+    this.credentialRevisions[provider] = this.createOpaqueRevision();
+  }
+
+  public getCredentialRevision(provider: AiProviderId = "gemini"): string {
+    return this.credentialRevisions[provider];
+  }
 
   private getLogicalKey(provider: AiProviderId): string {
     if (provider === "gemini") {
@@ -178,7 +201,8 @@ export class AiCredentialService {
       this.getLogicalKey(provider),
       check.normalizedKey
     );
-    // Saving or replacing a credential invalidates previous verification without network calls
+    // Saving or replacing a credential rotates the opaque revision and invalidates prior approvals/verification
+    this.rotateCredentialRevision(provider);
     this.invalidateVerification(provider);
   }
 
@@ -217,6 +241,7 @@ export class AiCredentialService {
       this.getLogicalKey(provider),
       check.normalizedKey
     );
+    this.rotateCredentialRevision(provider);
     this.invalidateVerification(provider);
     return { status: "saved" };
   }
@@ -243,6 +268,7 @@ export class AiCredentialService {
 
   public async deleteApiKey(provider: AiProviderId = "gemini"): Promise<void> {
     await this.secretStore.deleteSecret(this.getLogicalKey(provider));
+    this.rotateCredentialRevision(provider);
     this.invalidateVerification(provider);
   }
 
@@ -259,6 +285,7 @@ export class AiCredentialService {
       hasApiKey,
       selectedModel: this.selectedModels[provider],
       modelStatus: ver.status,
+      credentialRevision: this.credentialRevisions[provider],
       availableModelsCount: ver.availableModelsCount,
       lastVerifiedAt: ver.verifiedAt,
     };

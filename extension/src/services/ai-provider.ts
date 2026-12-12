@@ -514,7 +514,7 @@ function classifyProviderErrorResponse(
       httpStatus: statusCode,
       retryAfterSeconds,
       retryable: true,
-      message: `Gemini service is temporarily unavailable (HTTP ${statusCode}).`,
+      message: "Gemini service is temporarily unavailable due to a provider server error.",
     };
   }
 
@@ -523,10 +523,7 @@ function classifyProviderErrorResponse(
     provider: "gemini",
     httpStatus: statusCode,
     retryable: false,
-    message: sanitizeErrorMessage(
-      `Gemini returned unexpected HTTP status ${statusCode}.`,
-      sensitiveValues
-    ),
+    message: "Gemini returned an unexpected non-success HTTP status.",
   };
 }
 
@@ -564,10 +561,7 @@ function classifyCaughtTransportError(
       code: "AI_MALFORMED_RESPONSE",
       provider: "gemini",
       retryable: false,
-      message: sanitizeErrorMessage(
-        anyErr.message || "Malformed response from Gemini API.",
-        sensitiveValues
-      ),
+      message: "Gemini returned a malformed or unsupported HTTP response.",
     };
   }
   if (anyErr?.aiCode === "AI_PROVIDER_UNAVAILABLE") {
@@ -575,10 +569,7 @@ function classifyCaughtTransportError(
       code: "AI_PROVIDER_UNAVAILABLE",
       provider: "gemini",
       retryable: false,
-      message: sanitizeErrorMessage(
-        anyErr.message || "AI provider unavailable.",
-        sensitiveValues
-      ),
+      message: "Gemini provider rejected the connection or attempted an unsupported redirect.",
     };
   }
 
@@ -588,7 +579,7 @@ function classifyCaughtTransportError(
       code: "AI_NETWORK_ERROR",
       provider: "gemini",
       retryable: false,
-      message: `TLS certificate verification failed while connecting to Gemini (${sysCode}).`,
+      message: "TLS certificate verification failed while connecting to Gemini.",
     };
   }
 
@@ -597,9 +588,7 @@ function classifyCaughtTransportError(
     provider: "gemini",
     retryable: true,
     message: sanitizeErrorMessage(
-      sysCode
-        ? `Network error while contacting Gemini (${sysCode}).`
-        : "Network error while contacting Gemini.",
+      "Network error while contacting the Gemini API.",
       sensitiveValues
     ),
   };
@@ -695,12 +684,13 @@ export class GeminiAiProvider implements AiProvider {
   }
 
   private checkWorkspaceTrust(): AiProviderError | undefined {
-    if (this.deps.securityContext && !this.deps.securityContext.isWorkspaceTrusted()) {
+    // Fail closed if Workspace Trust context is missing or untrusted
+    if (!this.deps.securityContext || !this.deps.securityContext.isWorkspaceTrusted()) {
       return {
         code: "AI_ACCESS_DENIED",
         provider: "gemini",
         retryable: false,
-        message: "External AI provider requests are blocked in Restricted Mode.",
+        message: "External AI provider requests require an explicitly trusted workspace.",
       };
     }
     return undefined;
