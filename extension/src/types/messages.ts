@@ -13,6 +13,136 @@ import {
   RequestExecutionError,
   RequestHistoryEntry,
 } from "./api";
+import type {
+  PersistedSecurityCheckRecord,
+  PersistedSecurityScanRecord,
+  SecurityCheckCategory,
+  SecurityFinding,
+  SecurityScanCounts,
+  SecurityScanDiagnostic,
+  SecurityScanProgress,
+  SecurityScoreSummary,
+} from "./security";
+import type {
+  AssertionProvenance,
+  MissingRequiredInput,
+  PersistedTestRunRecord,
+  ResponseAssertionType,
+  TestCaseExecutionResult,
+  TestCaseVariant,
+  TestCategory,
+  TestGenerationConfidence,
+  TestGenerationDiagnostic,
+  TestGenerationSummary,
+  TestRunDiagnostic,
+  TestRunProgress,
+  TestRunScope,
+  UnsupportedMetadataNotice,
+} from "./testing";
+
+export type DashboardSectionId =
+  | "request-builder"
+  | "automated-tests"
+  | "security";
+
+export type ActiveJobKind =
+  | "manual-request"
+  | "discovery"
+  | "automated-tests"
+  | "security-scan";
+
+export interface ActiveJobState {
+  kind: ActiveJobKind;
+  jobId: string;
+  status: "running" | "cancelling";
+  label: string;
+  testProgress?: TestRunProgress;
+  securityProgress?: SecurityScanProgress;
+}
+
+export interface TestCaseAssertionView {
+  id: string;
+  type: ResponseAssertionType;
+  provenance: AssertionProvenance;
+  strict: boolean;
+  description: string;
+  partialValidation?: boolean;
+}
+
+export interface TestCaseViewItem {
+  id: string;
+  endpointId: string;
+  method: HttpMethod;
+  pathTemplate: string;
+  name: string;
+  description: string;
+  category: TestCategory;
+  variant: TestCaseVariant;
+  confidence: TestGenerationConfidence;
+  mutatingMethod: boolean;
+  requiresExecutionAuthorization: boolean;
+  requiresConfiguration: boolean;
+  readyForExecution: boolean;
+  authReadiness?: "not-required" | "configured" | "missing" | "unsupported";
+  missingRequiredInputs: MissingRequiredInput[];
+  unsupportedMetadata: UnsupportedMetadataNotice[];
+  contractWarnings: string[];
+  hasConfiguredInputs: boolean;
+  assertions: TestCaseAssertionView[];
+}
+
+export interface TestRunViewSummary {
+  runId: string;
+  scope: TestRunScope;
+  workspaceFolder: string;
+  targetOrigin: string;
+  status: "completed" | "cancelled" | "failed" | "limit-reached";
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  allowMutatingMethods: boolean;
+  totalSelected: number;
+  totalExecutableLimitReached: boolean;
+  counts: {
+    total: number;
+    passed: number;
+    failed: number;
+    skipped: number;
+    cancelled: number;
+    error: number;
+    inconclusive: number;
+  };
+  diagnostics: TestRunDiagnostic[];
+  results: TestCaseExecutionResult[];
+  isHistorical?: boolean;
+  staleEndpointIds?: string[];
+}
+
+export interface SecurityScanViewSummary {
+  scanId: string;
+  scope: "endpoint" | "selected" | "workspace";
+  workspaceFolder: string;
+  targetOrigin: string;
+  status: "completed" | "cancelled" | "failed" | "limit-reached";
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  allowMutatingMethods: boolean;
+  planTruncated: boolean;
+  budgetTruncated: boolean;
+  scopeUnknown: boolean;
+  httpRequestsUsed: number;
+  httpRequestBudget: number;
+  counts: SecurityScanCounts;
+  results: PersistedSecurityCheckRecord[];
+  findings: SecurityFinding[];
+  diagnostics: SecurityScanDiagnostic[];
+  scoreSummary: SecurityScoreSummary;
+  stale?: boolean;
+  isHistorical?: boolean;
+  findingsTruncated?: boolean;
+  checkResultsTruncated?: boolean;
+}
 
 export type SurfaceKind = "sidebar" | "panel";
 
@@ -41,6 +171,22 @@ export interface ExtensionViewState {
   lastRequestError?: RequestExecutionError;
   history: RequestHistoryEntry[];
   authSecretStatuses: AuthSecretStatus[];
+  // Phase 3F host-synchronized projections (bounded & sanitized)
+  activeSection?: DashboardSectionId;
+  activeJob?: ActiveJobState;
+  generatedTests?: TestCaseViewItem[];
+  testGenerationSummary?: TestGenerationSummary;
+  testGenerationDiagnostics?: TestGenerationDiagnostic[];
+  configuredTestInputsByEndpoint?: Record<string, Record<string, string>>;
+  latestTestRun?: TestRunViewSummary;
+  testRunHistory?: PersistedTestRunRecord[];
+  selectedHistoricalTestRunId?: string;
+  latestSecurityScan?: SecurityScanViewSummary;
+  securityScore?: SecurityScoreSummary;
+  securityScanHistory?: PersistedSecurityScanRecord[];
+  selectedHistoricalSecurityScanId?: string;
+  endpointAuthPolicies?: Record<string, "required" | "public">;
+  sensitiveEndpointIds?: string[];
 }
 
 export type WebviewToHostMessage =
@@ -69,7 +215,76 @@ export type WebviewToHostMessage =
     }
   | { type: "cancelRequest"; payload: { requestId: string } }
   | { type: "loadHistory" }
-  | { type: "clearHistory" };
+  | { type: "clearHistory" }
+  | { type: "requestCurrentState" }
+  | { type: "openTestsView" }
+  | { type: "openSecurityView" }
+  | {
+      type: "setDashboardSection";
+      payload: { section: DashboardSectionId };
+    }
+  | {
+      type: "selectHistoricalRun";
+      payload: { kind: "test" | "security"; runId: string };
+    }
+  | {
+      type: "generateTests";
+      payload: {
+        scope: "endpoint" | "selected" | "workspace";
+        endpointIds?: string[];
+      };
+    }
+  | {
+      type: "configureTestInputs";
+      payload: {
+        endpointId: string;
+        inputs: Record<string, string>;
+        regenerate?: boolean;
+      };
+    }
+  | {
+      type: "runTests";
+      payload: {
+        scope: TestRunScope;
+        endpointId?: string;
+        endpointIds?: string[];
+        testIds?: string[];
+        allowMutatingMethods?: boolean;
+        configuredAuth?: AuthenticationConfiguration;
+        maxLatencyMs?: number;
+      };
+    }
+  | { type: "cancelTestRun" }
+  | { type: "loadTestResults" }
+  | { type: "loadTestHistory" }
+  | { type: "clearTestHistory" }
+  | {
+      type: "runSecurityScan";
+      payload: {
+        scope: "endpoint" | "selected" | "workspace";
+        endpointId?: string;
+        endpointIds?: string[];
+        categories?: SecurityCheckCategory[];
+        allowMutatingMethods?: boolean;
+        configuredAuth?: AuthenticationConfiguration;
+      };
+    }
+  | { type: "cancelSecurityScan" }
+  | { type: "loadSecuritySummary" }
+  | { type: "loadSecurityHistory" }
+  | {
+      type: "loadSecurityFindings";
+      payload?: { scanId?: string };
+    }
+  | { type: "clearSecurityHistory" }
+  | {
+      type: "setEndpointSecurityPolicy";
+      payload: {
+        endpointId: string;
+        authPolicy?: "required" | "public" | "auto";
+        sensitive?: boolean;
+      };
+    };
 
 export type HostToWebviewMessage =
   | {
@@ -99,6 +314,8 @@ export type HostToWebviewMessage =
   | { type: "requestFailed"; payload: { error: RequestExecutionError } }
   | { type: "historyUpdated"; payload: { history: RequestHistoryEntry[] } }
   | { type: "authStatusUpdated"; payload: { status: AuthSecretStatus } }
+  | { type: "testProgressUpdated"; payload: { progress: TestRunProgress } }
+  | { type: "securityProgressUpdated"; payload: { progress: SecurityScanProgress } }
   | { type: "error"; payload: { code: string; message: string } };
 
 export const PROTOCOL_LIMITS = {
@@ -115,7 +332,73 @@ export const PROTOCOL_LIMITS = {
   MAX_SECRET_LENGTH: 16_384,
   MAX_HEADER_NAME_LENGTH: 128,
   MAX_USERNAME_LENGTH: 256,
+  MAX_SELECTION_IDS: 200,
+  MAX_TEST_INPUT_ENTRIES: 50,
+  MAX_TEST_INPUT_VALUE_LENGTH: 1024,
 } as const;
+
+const DASHBOARD_SECTIONS: ReadonlySet<string> = new Set<DashboardSectionId>([
+  "request-builder",
+  "automated-tests",
+  "security",
+]);
+const TEST_GENERATION_SCOPES: ReadonlySet<string> = new Set([
+  "endpoint",
+  "selected",
+  "workspace",
+]);
+const TEST_RUN_SCOPES: ReadonlySet<string> = new Set<TestRunScope>([
+  "single",
+  "selected",
+  "endpoint",
+  "workspace",
+]);
+const SECURITY_CATEGORIES_SET: ReadonlySet<string> = new Set<SecurityCheckCategory>([
+  "authentication",
+  "authorization",
+  "input-validation",
+  "error-disclosure",
+  "security-headers",
+  "tls-transport",
+]);
+const SENSITIVE_INPUT_KEY_PATTERN =
+  /(authorization|proxy-authorization|bearer|cookie|set-cookie|password|passwd|pwd|secret|token|api[-_]?key|apikey|credential|private[-_]?key)/i;
+
+function rejectUnexpectedKeys(
+  obj: Record<string, unknown>,
+  allowedKeys: readonly string[],
+  label: string
+): string | null {
+  const allowed = new Set(allowedKeys);
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) {
+      return `Unexpected field "${key}" in ${label}.`;
+    }
+  }
+  return null;
+}
+
+function validateSafeIdList(
+  value: unknown,
+  label: string
+): { valid: true; ids: string[] } | { valid: false; reason: string } {
+  if (!Array.isArray(value)) {
+    return { valid: false, reason: `${label} must be an array.` };
+  }
+  if (value.length > PROTOCOL_LIMITS.MAX_SELECTION_IDS) {
+    return {
+      valid: false,
+      reason: `${label} cannot exceed ${PROTOCOL_LIMITS.MAX_SELECTION_IDS} items.`,
+    };
+  }
+  const ids: string[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const err = validateSafeIdentifier(value[i], `${label}[${i}]`);
+    if (err) return { valid: false, reason: err };
+    ids.push(value[i] as string);
+  }
+  return { valid: true, ids };
+}
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9._:@/-]{1,128}$/;
 const SAFE_REQUEST_ID_PATTERN = /^[a-zA-Z0-9._:-]{1,128}$/;
@@ -417,7 +700,394 @@ export function validateWebviewToHostMessage(
     case "importOpenApi":
     case "loadHistory":
     case "clearHistory":
+    case "requestCurrentState":
+    case "openTestsView":
+    case "openSecurityView":
+    case "cancelTestRun":
+    case "loadTestResults":
+    case "loadTestHistory":
+    case "clearTestHistory":
+    case "cancelSecurityScan":
+    case "loadSecuritySummary":
+    case "loadSecurityHistory":
+    case "clearSecurityHistory": {
+      const extraErr = rejectUnexpectedKeys(raw, ["type"], "message");
+      if (extraErr) return { valid: false, reason: extraErr };
       return { valid: true, message: { type: raw.type } };
+    }
+
+    case "setDashboardSection": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "setDashboardSection");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "setDashboardSection requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["section"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      if (
+        typeof raw.payload.section !== "string" ||
+        !DASHBOARD_SECTIONS.has(raw.payload.section)
+      ) {
+        return { valid: false, reason: "payload.section is invalid." };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "setDashboardSection",
+          payload: { section: raw.payload.section as DashboardSectionId },
+        },
+      };
+    }
+
+    case "selectHistoricalRun": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "selectHistoricalRun");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "selectHistoricalRun requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["kind", "runId"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      if (raw.payload.kind !== "test" && raw.payload.kind !== "security") {
+        return { valid: false, reason: "payload.kind must be 'test' or 'security'." };
+      }
+      const idErr = validateSafeRequestId(raw.payload.runId, "payload.runId");
+      if (idErr) return { valid: false, reason: idErr };
+      return {
+        valid: true,
+        message: {
+          type: "selectHistoricalRun",
+          payload: {
+            kind: raw.payload.kind,
+            runId: raw.payload.runId as string,
+          },
+        },
+      };
+    }
+
+    case "generateTests": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "generateTests");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "generateTests requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["scope", "endpointIds"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      if (
+        typeof raw.payload.scope !== "string" ||
+        !TEST_GENERATION_SCOPES.has(raw.payload.scope)
+      ) {
+        return { valid: false, reason: "payload.scope must be endpoint, selected, or workspace." };
+      }
+      let endpointIds: string[] | undefined;
+      if (raw.payload.endpointIds !== undefined) {
+        const listRes = validateSafeIdList(raw.payload.endpointIds, "payload.endpointIds");
+        if (!listRes.valid) return listRes;
+        endpointIds = listRes.ids;
+      }
+      return {
+        valid: true,
+        message: {
+          type: "generateTests",
+          payload: {
+            scope: raw.payload.scope as "endpoint" | "selected" | "workspace",
+            endpointIds,
+          },
+        },
+      };
+    }
+
+    case "configureTestInputs": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "configureTestInputs");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "configureTestInputs requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(
+        raw.payload,
+        ["endpointId", "inputs", "regenerate"],
+        "payload"
+      );
+      if (pErr) return { valid: false, reason: pErr };
+      const idErr = validateSafeIdentifier(raw.payload.endpointId, "payload.endpointId");
+      if (idErr) return { valid: false, reason: idErr };
+      if (!isPlainObject(raw.payload.inputs)) {
+        return { valid: false, reason: "payload.inputs must be a plain object." };
+      }
+      const entries = Object.entries(raw.payload.inputs);
+      if (entries.length > PROTOCOL_LIMITS.MAX_TEST_INPUT_ENTRIES) {
+        return {
+          valid: false,
+          reason: `payload.inputs cannot exceed ${PROTOCOL_LIMITS.MAX_TEST_INPUT_ENTRIES} entries.`,
+        };
+      }
+      const cleanInputs: Record<string, string> = {};
+      for (const [k, v] of entries) {
+        if (!isNonEmptyString(k, PROTOCOL_LIMITS.MAX_KEY_LENGTH)) {
+          return { valid: false, reason: "Input key must be a non-empty bounded string." };
+        }
+        if (SENSITIVE_INPUT_KEY_PATTERN.test(k.trim())) {
+          return {
+            valid: false,
+            reason: `Credential/secret field "${k}" cannot be configured via configureTestInputs; use SecretStorage prompts.`,
+          };
+        }
+        if (!isBoundedString(v, PROTOCOL_LIMITS.MAX_TEST_INPUT_VALUE_LENGTH) || /[\r\n\0]/.test(v)) {
+          return {
+            valid: false,
+            reason: `Input value for "${k}" exceeds bounds or contains control characters.`,
+          };
+        }
+        cleanInputs[k.trim()] = v;
+      }
+      if (
+        raw.payload.regenerate !== undefined &&
+        typeof raw.payload.regenerate !== "boolean"
+      ) {
+        return { valid: false, reason: "payload.regenerate must be a boolean." };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "configureTestInputs",
+          payload: {
+            endpointId: raw.payload.endpointId as string,
+            inputs: cleanInputs,
+            regenerate: raw.payload.regenerate,
+          },
+        },
+      };
+    }
+
+    case "runTests": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "runTests");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "runTests requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(
+        raw.payload,
+        [
+          "scope",
+          "endpointId",
+          "endpointIds",
+          "testIds",
+          "allowMutatingMethods",
+          "configuredAuth",
+          "maxLatencyMs",
+        ],
+        "payload"
+      );
+      if (pErr) return { valid: false, reason: pErr };
+      if (typeof raw.payload.scope !== "string" || !TEST_RUN_SCOPES.has(raw.payload.scope)) {
+        return { valid: false, reason: "payload.scope is invalid." };
+      }
+      if (raw.payload.endpointId !== undefined) {
+        const err = validateSafeIdentifier(raw.payload.endpointId, "payload.endpointId");
+        if (err) return { valid: false, reason: err };
+      }
+      let endpointIds: string[] | undefined;
+      if (raw.payload.endpointIds !== undefined) {
+        const res = validateSafeIdList(raw.payload.endpointIds, "payload.endpointIds");
+        if (!res.valid) return res;
+        endpointIds = res.ids;
+      }
+      let testIds: string[] | undefined;
+      if (raw.payload.testIds !== undefined) {
+        const res = validateSafeIdList(raw.payload.testIds, "payload.testIds");
+        if (!res.valid) return res;
+        testIds = res.ids;
+      }
+      if (
+        raw.payload.allowMutatingMethods !== undefined &&
+        typeof raw.payload.allowMutatingMethods !== "boolean"
+      ) {
+        return { valid: false, reason: "payload.allowMutatingMethods must be boolean." };
+      }
+      let configuredAuth: AuthenticationConfiguration | undefined;
+      if (raw.payload.configuredAuth !== undefined) {
+        const authRes = validateAuthConfiguration(raw.payload.configuredAuth);
+        if (!authRes.valid) return authRes;
+        configuredAuth = authRes.auth;
+      }
+      if (raw.payload.maxLatencyMs !== undefined) {
+        if (
+          typeof raw.payload.maxLatencyMs !== "number" ||
+          !Number.isInteger(raw.payload.maxLatencyMs) ||
+          raw.payload.maxLatencyMs < 10 ||
+          raw.payload.maxLatencyMs > 60_000
+        ) {
+          return {
+            valid: false,
+            reason: "payload.maxLatencyMs must be an integer between 10 and 60000.",
+          };
+        }
+      }
+      return {
+        valid: true,
+        message: {
+          type: "runTests",
+          payload: {
+            scope: raw.payload.scope as TestRunScope,
+            endpointId: raw.payload.endpointId as string | undefined,
+            endpointIds,
+            testIds,
+            allowMutatingMethods: raw.payload.allowMutatingMethods,
+            configuredAuth,
+            maxLatencyMs: raw.payload.maxLatencyMs as number | undefined,
+          },
+        },
+      };
+    }
+
+    case "runSecurityScan": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "runSecurityScan");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "runSecurityScan requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(
+        raw.payload,
+        [
+          "scope",
+          "endpointId",
+          "endpointIds",
+          "categories",
+          "allowMutatingMethods",
+          "configuredAuth",
+        ],
+        "payload"
+      );
+      if (pErr) return { valid: false, reason: pErr };
+      if (
+        typeof raw.payload.scope !== "string" ||
+        !TEST_GENERATION_SCOPES.has(raw.payload.scope)
+      ) {
+        return { valid: false, reason: "payload.scope must be endpoint, selected, or workspace." };
+      }
+      if (raw.payload.endpointId !== undefined) {
+        const err = validateSafeIdentifier(raw.payload.endpointId, "payload.endpointId");
+        if (err) return { valid: false, reason: err };
+      }
+      let endpointIds: string[] | undefined;
+      if (raw.payload.endpointIds !== undefined) {
+        const res = validateSafeIdList(raw.payload.endpointIds, "payload.endpointIds");
+        if (!res.valid) return res;
+        endpointIds = res.ids;
+      }
+      let categories: SecurityCheckCategory[] | undefined;
+      if (raw.payload.categories !== undefined) {
+        if (!Array.isArray(raw.payload.categories) || raw.payload.categories.length > 6) {
+          return { valid: false, reason: "payload.categories must be a valid category array." };
+        }
+        for (const cat of raw.payload.categories) {
+          if (typeof cat !== "string" || !SECURITY_CATEGORIES_SET.has(cat)) {
+            return { valid: false, reason: `Unsupported security category "${String(cat)}".` };
+          }
+        }
+        categories = raw.payload.categories as SecurityCheckCategory[];
+      }
+      if (
+        raw.payload.allowMutatingMethods !== undefined &&
+        typeof raw.payload.allowMutatingMethods !== "boolean"
+      ) {
+        return { valid: false, reason: "payload.allowMutatingMethods must be boolean." };
+      }
+      let configuredAuth: AuthenticationConfiguration | undefined;
+      if (raw.payload.configuredAuth !== undefined) {
+        const authRes = validateAuthConfiguration(raw.payload.configuredAuth);
+        if (!authRes.valid) return authRes;
+        configuredAuth = authRes.auth;
+      }
+      return {
+        valid: true,
+        message: {
+          type: "runSecurityScan",
+          payload: {
+            scope: raw.payload.scope as "endpoint" | "selected" | "workspace",
+            endpointId: raw.payload.endpointId as string | undefined,
+            endpointIds,
+            categories,
+            allowMutatingMethods: raw.payload.allowMutatingMethods,
+            configuredAuth,
+          },
+        },
+      };
+    }
+
+    case "loadSecurityFindings": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "loadSecurityFindings");
+      if (topErr) return { valid: false, reason: topErr };
+      if (raw.payload === undefined) {
+        return { valid: true, message: { type: "loadSecurityFindings" } };
+      }
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "loadSecurityFindings.payload must be an object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["scanId"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      if (raw.payload.scanId !== undefined) {
+        const err = validateSafeRequestId(raw.payload.scanId, "payload.scanId");
+        if (err) return { valid: false, reason: err };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "loadSecurityFindings",
+          payload: { scanId: raw.payload.scanId as string | undefined },
+        },
+      };
+    }
+
+    case "setEndpointSecurityPolicy": {
+      const topErr = rejectUnexpectedKeys(
+        raw,
+        ["type", "payload"],
+        "setEndpointSecurityPolicy"
+      );
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return {
+          valid: false,
+          reason: "setEndpointSecurityPolicy requires a payload object.",
+        };
+      }
+      const pErr = rejectUnexpectedKeys(
+        raw.payload,
+        ["endpointId", "authPolicy", "sensitive"],
+        "payload"
+      );
+      if (pErr) return { valid: false, reason: pErr };
+      const idErr = validateSafeIdentifier(raw.payload.endpointId, "payload.endpointId");
+      if (idErr) return { valid: false, reason: idErr };
+      if (
+        raw.payload.authPolicy !== undefined &&
+        raw.payload.authPolicy !== "required" &&
+        raw.payload.authPolicy !== "public" &&
+        raw.payload.authPolicy !== "auto"
+      ) {
+        return {
+          valid: false,
+          reason: "payload.authPolicy must be 'required', 'public', or 'auto'.",
+        };
+      }
+      if (
+        raw.payload.sensitive !== undefined &&
+        typeof raw.payload.sensitive !== "boolean"
+      ) {
+        return { valid: false, reason: "payload.sensitive must be boolean." };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "setEndpointSecurityPolicy",
+          payload: {
+            endpointId: raw.payload.endpointId as string,
+            authPolicy: raw.payload.authPolicy as "required" | "public" | "auto" | undefined,
+            sensitive: raw.payload.sensitive,
+          },
+        },
+      };
+    }
 
     case "updateBaseUrl": {
       if (!isPlainObject(raw.payload)) {

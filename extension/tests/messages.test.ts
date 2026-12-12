@@ -244,3 +244,121 @@ test("Message Protocol — rejects raw credentials in saveAuthSecret payloads", 
     );
   }
 });
+
+test("Message Protocol (Phase 3F) — accepts valid testing, security, and navigation messages", () => {
+  const validMessages = [
+    { type: "requestCurrentState" },
+    { type: "openTestsView" },
+    { type: "openSecurityView" },
+    { type: "setDashboardSection", payload: { section: "automated-tests" } },
+    { type: "setDashboardSection", payload: { section: "security" } },
+    {
+      type: "selectHistoricalRun",
+      payload: { kind: "test", runId: "run-123" },
+    },
+    {
+      type: "generateTests",
+      payload: { scope: "endpoint", endpointIds: ["ep_1"] },
+    },
+    {
+      type: "configureTestInputs",
+      payload: {
+        endpointId: "ep_1",
+        inputs: { id: "item-42", page: "1" },
+        regenerate: true,
+      },
+    },
+    {
+      type: "runTests",
+      payload: {
+        scope: "selected",
+        testIds: ["tc-1", "tc-2"],
+        allowMutatingMethods: false,
+        maxLatencyMs: 2500,
+      },
+    },
+    { type: "cancelTestRun" },
+    { type: "loadTestResults" },
+    { type: "loadTestHistory" },
+    { type: "clearTestHistory" },
+    {
+      type: "runSecurityScan",
+      payload: {
+        scope: "workspace",
+        categories: ["authentication", "security-headers"],
+        allowMutatingMethods: false,
+      },
+    },
+    { type: "cancelSecurityScan" },
+    { type: "loadSecuritySummary" },
+    { type: "loadSecurityHistory" },
+    { type: "loadSecurityFindings", payload: { scanId: "scan-1" } },
+    { type: "clearSecurityHistory" },
+    {
+      type: "setEndpointSecurityPolicy",
+      payload: { endpointId: "ep_1", authPolicy: "required", sensitive: true },
+    },
+  ];
+
+  for (const msg of validMessages) {
+    const res = validateWebviewToHostMessage(msg);
+    assert.equal(
+      res.valid,
+      true,
+      `Expected ${msg.type} to be valid: ${res.valid ? "" : res.reason}`
+    );
+  }
+});
+
+test("Message Protocol (Phase 3F) — rejects malformed payloads, extra fields, oversized lists, and secret input keys", () => {
+  const invalidMessages: unknown[] = [
+    { type: "setDashboardSection", payload: { section: "invalid-tab" } },
+    {
+      type: "setDashboardSection",
+      payload: { section: "security", unexpected: true },
+    },
+    {
+      type: "runTests",
+      payload: {
+        scope: "workspace",
+        assertions: [{ type: "status-in", expectedStatuses: [200] }],
+      },
+    },
+    {
+      type: "runTests",
+      payload: {
+        scope: "selected",
+        testIds: Array.from({ length: 201 }, (_, i) => `tc-${i}`),
+      },
+    },
+    {
+      type: "runTests",
+      payload: { scope: "workspace", maxLatencyMs: 5 },
+    },
+    {
+      type: "runSecurityScan",
+      payload: { scope: "workspace", categories: ["unknown-category"] },
+    },
+    {
+      type: "runSecurityScan",
+      payload: { scope: "workspace", findings: [] },
+    },
+    {
+      type: "configureTestInputs",
+      payload: { endpointId: "ep_1", inputs: { bearerToken: "abc" } },
+    },
+    {
+      type: "configureTestInputs",
+      payload: { endpointId: "ep_1", inputs: { password: "secret" } },
+    },
+    {
+      type: "setEndpointSecurityPolicy",
+      payload: { endpointId: "ep_1", authPolicy: "bypass" },
+    },
+  ];
+
+  for (const msg of invalidMessages) {
+    const res = validateWebviewToHostMessage(msg);
+    assert.equal(res.valid, false, `Expected invalid Phase 3F message to be rejected`);
+  }
+});
