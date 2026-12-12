@@ -141,6 +141,8 @@ export interface SecurityCheckPlan {
   candidateApplicableChecks: number;
   omittedDueToLimits: number;
   omittedApplicableChecks: number;
+  omittedTotalByCategory?: Partial<Record<SecurityCheckCategory, number>>;
+  omittedApplicableByCategory?: Partial<Record<SecurityCheckCategory, number>>;
   checks: PlannedSecurityCheck[];
   planTruncated: boolean;
   diagnostics: SecurityScanDiagnostic[];
@@ -201,6 +203,8 @@ export interface SecurityScanCounts {
   candidateChecks: number;
   planned: number;
   omittedDueToLimits: number;
+  omittedTotalByCategory?: Partial<Record<SecurityCheckCategory, number>>;
+  omittedApplicableByCategory?: Partial<Record<SecurityCheckCategory, number>>;
   applicable: number;
   executed: number;
   conclusive: number;
@@ -240,6 +244,7 @@ export interface SecurityScanSummary {
   planTruncated: boolean;
   budgetTruncated: boolean;
   scopeUnknown?: boolean;
+  endpointFingerprints?: Record<string, string>;
   httpRequestsUsed: number;
   httpRequestBudget: number;
   counts: SecurityScanCounts;
@@ -410,6 +415,7 @@ export interface PersistedSecurityScanRecord {
   findingsTruncated: boolean;
   checkResultsTruncated: boolean;
   scopeUnknown: boolean;
+  endpointFingerprints?: Record<string, string>;
   httpRequestsUsed: number;
   httpRequestBudget: number;
   counts: SecurityScanCounts;

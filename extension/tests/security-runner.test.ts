@@ -593,4 +593,107 @@ describe("Security Scan Runner (Phase 3D)", () => {
       await new Promise<void>((r) => slowServer.close(() => r()));
     }
   });
+
+  it("reconciles every planned check outcome including skipped mutating checks and marks not-applicable non-conclusive", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === "/api/profile") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+      if (req.url === "/api/debug-error") {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "SimulatedError at handler (virtual:10:2)" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    try {
+      const endpoints = buildEndpoints({
+        openapi: "3.0.3",
+        info: { title: "Reconcile API", version: "1.0.0" },
+        components: {
+          securitySchemes: {
+            bearerAuth: { type: "http", scheme: "bearer" },
+          },
+        },
+        paths: {
+          "/api/health": {
+            get: { security: [], responses: { "200": { description: "OK" } } },
+          },
+          "/api/profile": {
+            get: { security: [{ bearerAuth: [] }], responses: { "200": { description: "OK" } } },
+          },
+          "/api/debug-error": {
+            get: { security: [], responses: { "200": { description: "OK" } } },
+          },
+          "/api/echo": {
+            post: {
+              security: [],
+              requestBody: {
+                required: true,
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      required: ["message"],
+                      properties: { message: { type: "string", minLength: 1 } },
+                    },
+                    example: { message: "hello-reqly" },
+                  },
+                },
+              },
+              responses: { "200": { description: "OK" } },
+            },
+          },
+        },
+      });
+
+      const harness = createHarness();
+      const summary = await harness.runner.runScan({
+        endpoints,
+        options: {
+          scope: "workspace",
+          baseUrl,
+          workspaceId: "/workspace/api",
+          workspaceFolder: "/workspace/api",
+          allowMutatingMethods: false,
+        },
+      });
+
+      const c = summary.counts;
+      const terminalSum =
+        c.passed +
+        c.checksWithFindings +
+        c.inconclusive +
+        c.untested +
+        c.skipped +
+        c.notApplicable +
+        c.cancelled +
+        c.errors;
+
+      assert.equal(terminalSum, c.planned);
+      assert.ok(c.skipped >= 3, "Expected excluded mutating checks to be counted in skipped");
+      assert.equal(
+        c.applicable,
+        c.planned - c.notApplicable + (summary.counts.omittedDueToLimits > 0 ? 0 : 0)
+      );
+
+      // Every not-applicable result must have conclusive === false
+      const naResults = summary.results.filter((r) => r.outcome === "not-applicable");
+      assert.ok(naResults.length > 0);
+      assert.equal(
+        naResults.every((r) => r.conclusive === false),
+        true
+      );
+      // Skipped mutating checks must NOT inflate conclusive coverage
+      assert.ok(c.conclusive < c.applicable);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
 });

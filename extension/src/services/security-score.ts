@@ -185,8 +185,14 @@ export function calculateSecurityCoverage(
     else if (r.outcome === "error") bucket.errorChecks += 1;
   }
 
+  const counts = scan.counts;
   for (const cat of ALL_SECURITY_CHECK_CATEGORIES) {
     const b = byCategory[cat];
+    const omittedTotal = counts.omittedTotalByCategory?.[cat] ?? 0;
+    const omittedApp = counts.omittedApplicableByCategory?.[cat] ?? 0;
+    b.candidateChecks += omittedTotal;
+    b.omittedDueToLimits += omittedTotal;
+    b.applicableChecks += omittedApp;
     b.conclusiveCoveragePercent =
       b.applicableChecks > 0
         ? roundPercent((b.conclusiveChecks / b.applicableChecks) * 100)
@@ -197,7 +203,6 @@ export function calculateSecurityCoverage(
         : null;
   }
 
-  const counts = scan.counts;
   const uniqueFindingsCount = new Set(scan.findings.map((f) => f.findingId)).size;
   const scopeUnknown = Boolean(options?.scopeUnknown ?? scan.scopeUnknown);
   const partialCoverage = Boolean(
@@ -425,10 +430,14 @@ export function calculateObservedSecurityScore(
     if (coverage.conclusiveChecks < SECURITY_SCORING_POLICY.minConclusiveChecks) {
       withholdingReasons.push("MIN_CONCLUSIVE_CHECKS_NOT_MET");
     }
+    // Evaluate threshold using exact unrounded ratio (so 69.999% < 70% never rounds up to pass)
+    const rawConclusiveRatio =
+      coverage.applicableChecks > 0
+        ? (coverage.conclusiveChecks / coverage.applicableChecks) * 100
+        : null;
     if (
-      coverage.conclusiveCoveragePercent === null ||
-      coverage.conclusiveCoveragePercent <
-        SECURITY_SCORING_POLICY.coverageThresholdPercent
+      rawConclusiveRatio === null ||
+      rawConclusiveRatio < SECURITY_SCORING_POLICY.coverageThresholdPercent
     ) {
       withholdingReasons.push("COVERAGE_BELOW_THRESHOLD");
     }

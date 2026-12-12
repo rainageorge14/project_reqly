@@ -1,4 +1,5 @@
-import { HTTP_METHODS, HttpMethod } from "../types/api";
+import { createHash } from "node:crypto";
+import { DiscoveredEndpoint, HTTP_METHODS, HttpMethod } from "../types/api";
 import {
   PersistedSecurityCheckRecord,
   PersistedSecurityFinding,
@@ -23,6 +24,7 @@ import {
   SECURITY_SCORING_POLICY,
   calculateObservedSecurityScore,
 } from "./security-score";
+import { sanitizeEndpointTemplatePath } from "./test-storage";
 
 export const SECURITY_STORAGE_SCHEMA_VERSION = 1;
 export const DEFAULT_MAX_SECURITY_SCANS = 10;
@@ -244,6 +246,7 @@ export interface EndpointSignature {
   endpointId: string;
   method: HttpMethod;
   path: string;
+  fingerprint?: string;
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -256,9 +259,40 @@ function isValidIsoTimestamp(v: unknown): v is string {
 }
 
 function sanitizeTemplatePath(rawPath: string): string {
-  const withoutQuery = (rawPath || "/").split("?")[0].split("#")[0].trim();
-  const safe = withoutQuery.replace(/(https?:\/\/)([^\s/@]+):([^\s/@]+)@/gi, "$1");
-  return safe.slice(0, 512) || "/";
+  return sanitizeEndpointTemplatePath(rawPath);
+}
+
+export function buildEndpointSecurityFingerprint(
+  endpoint: Pick<DiscoveredEndpoint, "method" | "path" | "openapiContract" | "confidence">,
+  authPolicy?: "required" | "public" | "auto"
+): string {
+  const contractSig = endpoint.openapiContract
+    ? {
+        securityRequired: endpoint.openapiContract.securityRequired,
+        securityExplicitlyPublic: endpoint.openapiContract.securityExplicitlyPublic,
+        securityAlternatives: endpoint.openapiContract.securityAlternatives,
+        paramsCount: endpoint.openapiContract.parameters.length,
+        responses: endpoint.openapiContract.responses.map((r) => ({
+          statusCode: r.statusCode,
+          contentType: r.contentType,
+          required: r.schema?.required,
+        })),
+        requestBodyRequired: endpoint.openapiContract.requestBody?.required,
+      }
+    : undefined;
+
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        method: endpoint.method,
+        path: endpoint.path,
+        confidence: endpoint.confidence,
+        authPolicy: authPolicy ?? "auto",
+        contract: contractSig,
+      })
+    )
+    .digest("hex")
+    .slice(0, 20);
 }
 
 function isNonNegativeInt(v: unknown): v is number {
@@ -578,6 +612,59 @@ export class SecurityStorageService {
     const budgetTruncated = Boolean(raw.budgetTruncated);
     const scopeUnknown = Boolean(raw.scopeUnknown);
 
+    // Reject mathematically inconsistent or manipulated summary counts
+    const c = raw.counts;
+    const outcomeSum =
+      c.passed +
+      c.checksWithFindings +
+      c.inconclusive +
+      c.untested +
+      c.skipped +
+      c.notApplicable +
+      c.cancelled +
+      c.errors;
+    if (
+      c.candidateChecks < c.planned ||
+      c.omittedDueToLimits !== c.candidateChecks - c.planned ||
+      c.conclusive > c.applicable ||
+      outcomeSum !== c.planned ||
+      c.findings !== c.checksWithFindings
+    ) {
+      return null;
+    }
+
+    if (!checkResultsTruncated) {
+      if (results.length !== c.planned) {
+        return null;
+      }
+      const actualConclusive = results.filter(
+        (r) =>
+          r.conclusive &&
+          r.outcome !== "not-applicable" &&
+          r.outcome !== "skipped" &&
+          r.outcome !== "untested" &&
+          r.outcome !== "cancelled" &&
+          r.outcome !== "error" &&
+          r.confidence !== "suspected"
+      ).length;
+      const actualPassed = results.filter((r) => r.outcome === "passed").length;
+      const actualFindings = results.filter((r) => r.outcome === "finding").length;
+      if (
+        actualConclusive !== c.conclusive ||
+        actualPassed !== c.passed ||
+        actualFindings !== c.checksWithFindings
+      ) {
+        return null;
+      }
+    }
+
+    if (!findingsTruncated) {
+      const uniqueIds = new Set(findings.map((f) => f.findingId));
+      if (uniqueIds.size !== c.uniqueFindings) {
+        return null;
+      }
+    }
+
     // Reject impossible score metadata or recalculate strictly using trusted policy
     if (isPlainObject(raw.scoreSummary)) {
       const s = raw.scoreSummary.score;
@@ -608,6 +695,15 @@ export class SecurityStorageService {
       findingsTruncated,
       checkResultsTruncated,
       scopeUnknown,
+      endpointFingerprints: isPlainObject(raw.endpointFingerprints)
+        ? (Object.fromEntries(
+            Object.entries(raw.endpointFingerprints)
+              .filter(
+                ([k, v]) => SAFE_FINDING_ID_PATTERN.test(k) && typeof v === "string"
+              )
+              .slice(0, 500)
+          ) as Record<string, string>)
+        : undefined,
       httpRequestsUsed: raw.httpRequestsUsed,
       httpRequestBudget: raw.httpRequestBudget,
       counts: raw.counts,
@@ -647,7 +743,10 @@ export class SecurityStorageService {
               checkMatch.pathTemplate !== sanitizeTemplatePath(currentSig.path))) ||
           (findingMatch &&
             (findingMatch.method !== currentSig.method ||
-              findingMatch.endpointPath !== sanitizeTemplatePath(currentSig.path)))
+              findingMatch.endpointPath !== sanitizeTemplatePath(currentSig.path))) ||
+          (currentSig.fingerprint &&
+            provisionalRecord.endpointFingerprints?.[epId] !== undefined &&
+            provisionalRecord.endpointFingerprints[epId] !== currentSig.fingerprint)
         ) {
           stale = true;
           break;
@@ -829,6 +928,7 @@ export class SecurityStorageService {
         findingsTruncated,
         checkResultsTruncated,
         scopeUnknown: Boolean(scan.scopeUnknown),
+        endpointFingerprints: scan.endpointFingerprints,
         httpRequestsUsed: Math.max(0, Math.floor(scan.httpRequestsUsed)),
         httpRequestBudget: Math.max(1, Math.floor(scan.httpRequestBudget)),
         counts: scan.counts,

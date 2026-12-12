@@ -45,10 +45,48 @@ const ALLOWED_ASSERTION_OUTCOME_SET = new Set([
   "not-applicable",
 ]);
 
-function sanitizeTemplatePath(rawPath: string): string {
+/**
+ * Conservative structural endpoint template sanitizer for persisted local history.
+ * Redacts common literal resource identifiers (emails, UUIDs, purely numeric segments,
+ * long opaque token segments) while preserving documented `{param}` and `[param]` placeholders.
+ * This reduces accidental persistence of literal PII/IDs in logs/history, though arbitrary
+ * custom path literals cannot guarantee removal of all sensitive tokens.
+ */
+export function sanitizeEndpointTemplatePath(rawPath: string): string {
   const withoutQuery = (rawPath || "/").split("?")[0].split("#")[0].trim();
-  const safe = withoutQuery.replace(/(https?:\/\/)([^\s/@]+):([^\s/@]+)@/gi, "$1");
-  return safe.slice(0, 512) || "/";
+  const safeUserinfo = withoutQuery.replace(/(https?:\/\/)([^\s/@]+):([^\s/@]+)@/gi, "$1");
+  const hasLeadingSlash = safeUserinfo.startsWith("/");
+  const segments = safeUserinfo.split("/").filter((s) => s.length > 0);
+  const redacted = segments.map((seg) => {
+    if (
+      (seg.startsWith("{") && seg.endsWith("}")) ||
+      (seg.startsWith("[") && seg.endsWith("]"))
+    ) {
+      return seg;
+    }
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) {
+      return "{id}";
+    }
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(seg)) {
+      return "{email}";
+    }
+    if (/^\d+$/.test(seg)) {
+      return "{id}";
+    }
+    if (
+      (seg.length >= 16 && /^[A-Za-z0-9_-]+$/.test(seg) && /\d/.test(seg)) ||
+      (seg.length >= 20 && /^[0-9a-f]+$/i.test(seg))
+    ) {
+      return "{token}";
+    }
+    return seg;
+  });
+  const rebuilt = `${hasLeadingSlash ? "/" : ""}${redacted.join("/")}`;
+  return (rebuilt || "/").slice(0, 512);
+}
+
+function sanitizeTemplatePath(rawPath: string): string {
+  return sanitizeEndpointTemplatePath(rawPath);
 }
 
 function sanitizeOrigin(rawOrigin: string): string {

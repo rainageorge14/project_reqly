@@ -261,6 +261,8 @@ export function planSecurityChecks(
   let candidateChecks = 0;
   let candidateApplicableChecks = 0;
   let plannedApplicableChecks = 0;
+  const omittedTotalByCategory: Partial<Record<SecurityCheckCategory, number>> = {};
+  const omittedApplicableByCategory: Partial<Record<SecurityCheckCategory, number>> = {};
 
   const pushCheck = (check: PlannedSecurityCheck): boolean => {
     candidateChecks += 1;
@@ -270,6 +272,12 @@ export function planSecurityChecks(
     }
     if (checks.length >= maxChecks) {
       planTruncated = true;
+      omittedTotalByCategory[check.category] =
+        (omittedTotalByCategory[check.category] ?? 0) + 1;
+      if (isApplicableToDenominator) {
+        omittedApplicableByCategory[check.category] =
+          (omittedApplicableByCategory[check.category] ?? 0) + 1;
+      }
       return false;
     }
     checks.push(check);
@@ -805,6 +813,14 @@ export function planSecurityChecks(
     candidateApplicableChecks,
     omittedDueToLimits,
     omittedApplicableChecks,
+    omittedTotalByCategory:
+      Object.keys(omittedTotalByCategory).length > 0
+        ? omittedTotalByCategory
+        : undefined,
+    omittedApplicableByCategory:
+      Object.keys(omittedApplicableByCategory).length > 0
+        ? omittedApplicableByCategory
+        : undefined,
     checks,
     planTruncated,
     diagnostics,
@@ -1599,7 +1615,7 @@ export function evaluateTlsTransportObservation(params: {
         pathTemplate: check.pathTemplate,
         outcome: "not-applicable",
         executedNetworkRequest,
-        conclusive: true,
+        conclusive: false,
         evidenceCodes: ["LOCAL_HTTP_PLAIN_TRANSPORT"],
         observations: [{ code: "LOCAL_HTTP_PLAIN_TRANSPORT", count: 1 }],
         findingIds: [],
@@ -1730,7 +1746,7 @@ export function buildStaticCheckResult(
     pathTemplate: check.pathTemplate,
     outcome,
     executedNetworkRequest: false,
-    conclusive: outcome === "not-applicable",
+    conclusive: false,
     evidenceCodes: check.evidenceCodeIfStatic ? [check.evidenceCodeIfStatic] : [],
     observations: check.evidenceCodeIfStatic
       ? [{ code: check.evidenceCodeIfStatic, count: 1 }]

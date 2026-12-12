@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { buildEndpointSecurityFingerprint } from "./security-storage";
 import {
   AuthenticationConfiguration,
   DiscoveredEndpoint,
@@ -297,6 +298,8 @@ function reconcileCounts(
     candidateChecks: plan.candidateChecks,
     planned: plannedChecks.length,
     omittedDueToLimits: plan.omittedDueToLimits,
+    omittedTotalByCategory: plan.omittedTotalByCategory,
+    omittedApplicableByCategory: plan.omittedApplicableByCategory,
     applicable:
       Math.max(0, plannedChecks.length - notApplicable) +
       plan.omittedApplicableChecks,
@@ -1099,6 +1102,14 @@ export class SecurityScanRunner {
         budgetTruncated ||
         scopedEndpoints.every((e) => !e.openapiContract && e.confidence === "inferred");
 
+      const endpointFingerprints: Record<string, string> = {};
+      for (const ep of scopedEndpoints) {
+        endpointFingerprints[ep.id] = buildEndpointSecurityFingerprint(
+          ep,
+          params.options.endpointAuthPolicies?.[ep.id]
+        );
+      }
+
       const finalStatus: SecurityScanSummary["status"] = scanAbortController.signal.aborted
         ? "cancelled"
         : plan.planTruncated || budgetTruncated
@@ -1122,6 +1133,7 @@ export class SecurityScanRunner {
         planTruncated: plan.planTruncated,
         budgetTruncated,
         scopeUnknown,
+        endpointFingerprints,
         httpRequestsUsed,
         httpRequestBudget,
         counts,

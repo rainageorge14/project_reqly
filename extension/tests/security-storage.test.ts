@@ -2,8 +2,10 @@ import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 import { HistoryStorageBackend } from "../src/services/request-history";
 import {
+  MAX_SECURITY_STORAGE_FILE_BYTES,
   SECURITY_STORAGE_SCHEMA_VERSION,
   SecurityStorageService,
+  buildEndpointSecurityFingerprint,
   reconstructSecurityFinding,
 } from "../src/services/security-storage";
 import { SECURITY_SCORING_POLICY, calculateObservedSecurityScore } from "../src/services/security-score";
@@ -40,7 +42,8 @@ function makeSampleScan(
     pathTemplate: "/api/users/{id}?token=SHOULD_STRIP_QUERY#frag",
     outcome: i === 0 ? "finding" : "passed",
     executedNetworkRequest: true,
-    conclusive: true,
+    conclusive: i !== 0,
+    confidence: i === 0 ? "suspected" : "confirmed",
     evidenceCodes: [i === 0 ? "INPUT_VALIDATION_5XX_CRASH" : "VALIDATION_4XX_OBSERVED"],
     observations: [],
     findingIds: i === 0 ? ["secf_0"] : [],
@@ -300,5 +303,166 @@ describe("Sanitized Security Storage Service (Phase 3E)", () => {
       history.scans.map((s) => s.scanId),
       ["scan_4", "scan_3", "scan_2"]
     );
+  });
+
+  it("enforces 2 MiB storage byte limits, rejects manipulated counts, detects contract/auth-policy staleness, and strips UUID path segments (Phase 3E hardening)", async () => {
+    const backend = new InMemoryStorageBackend();
+    const storage = new SecurityStorageService(backend, { maxScans: 10 });
+
+    // Build a structurally valid large scan (~135 KB) with 100 checks and 200 findings
+    const buildLargeValidScan = (scanId: string): SecurityScanSummary => {
+      const base = makeSampleScan(scanId, "http://localhost:3000", "/ws/api", 200);
+      const longPath = `/api/${"segment/".repeat(45)}{id}`;
+      base.results = Array.from({ length: 100 }, (_, i) => ({
+        ...base.results[0],
+        planId: `secp_${scanId}_${i}`,
+        pathTemplate: longPath,
+        outcome: i === 0 ? "finding" : "passed",
+        conclusive: i !== 0,
+        confidence: i === 0 ? "suspected" : "confirmed",
+      }));
+      base.findings = base.findings.map((f, idx) => ({
+        ...f,
+        findingId: `secf_${scanId}_${idx}`,
+        endpointPath: longPath,
+      }));
+      base.counts = {
+        candidateChecks: 100,
+        planned: 100,
+        omittedDueToLimits: 0,
+        applicable: 100,
+        executed: 100,
+        conclusive: 99,
+        passed: 99,
+        findings: 1,
+        checksWithFindings: 1,
+        uniqueFindings: 200,
+        inconclusive: 0,
+        untested: 0,
+        skipped: 0,
+        notApplicable: 0,
+        cancelled: 0,
+        errors: 0,
+      };
+      return base;
+    };
+
+    const tightCapStorage = new SecurityStorageService(backend, {
+      maxScans: 10,
+      maxFileBytes: 4096,
+    });
+    const tooLargeSingle = await tightCapStorage.saveScan(
+      "ws-cap",
+      buildLargeValidScan("single_huge")
+    );
+    assert.equal(tooLargeSingle.saved, false);
+    assert.ok(
+      tooLargeSingle.diagnostics.some((d) => d.code === "SECURITY_STORAGE_WRITE_FAILED")
+    );
+
+    // Real 2 MiB aggregate eviction across 25 scans (~135 KB each -> > 2 MiB triggers eviction before maxScans: 25)
+    const storage2MiB = new SecurityStorageService(backend, { maxScans: 25 });
+    assert.equal(MAX_SECURITY_STORAGE_FILE_BYTES, 2 * 1024 * 1024);
+    let evictedByBytes = false;
+    for (let s = 0; s < 22; s++) {
+      const saveRes = await storage2MiB.saveScan(
+        "ws-2mib",
+        buildLargeValidScan(`scan_2mib_${s}`)
+      );
+      if (saveRes.diagnostics.some((d) => d.code === "SECURITY_STORAGE_EVICTED_OLDEST")) {
+        evictedByBytes = true;
+      }
+      const rawKey = Array.from(backend.files.keys()).find((k) =>
+        backend.files.get(k)?.includes("ws-2mib")
+      );
+      if (rawKey) {
+        assert.ok(
+          Buffer.byteLength(backend.files.get(rawKey)!, "utf8") <=
+            MAX_SECURITY_STORAGE_FILE_BYTES
+        );
+      }
+    }
+    const loaded2Mib = await storage2MiB.loadScanHistory("ws-2mib");
+    assert.equal(evictedByBytes, true);
+    assert.ok(loaded2Mib.scans.length > 0 && loaded2Mib.scans.length < 22);
+
+    // Oversized corrupted file (> 2 * MAX_SECURITY_STORAGE_FILE_BYTES) recovers safely
+    const oversizedKey = Array.from(backend.files.keys()).find((k) =>
+      backend.files.get(k)?.includes("ws-2mib")
+    )!;
+    backend.files.set(
+      oversizedKey,
+      JSON.stringify({
+        schemaVersion: SECURITY_STORAGE_SCHEMA_VERSION,
+        workspaceId: "ws-2mib",
+        scans: [{ padding: "x".repeat(MAX_SECURITY_STORAGE_FILE_BYTES * 2 + 1024) }],
+      })
+    );
+    const recoveredOversized = await storage2MiB.loadScanHistory("ws-2mib");
+    assert.equal(recoveredOversized.scans.length, 0);
+    assert.ok(
+      recoveredOversized.diagnostics.some(
+        (d) => d.code === "SECURITY_STORAGE_CORRUPTION_RECOVERED"
+      )
+    );
+
+    // Manipulated summary counts (e.g. conclusive = 99 when results has only 6 items) MUST be rejected
+    const scanWithManipulated = makeSampleScan("scan_orig", "http://localhost:3000");
+    await storage.saveScan("ws-tamper", scanWithManipulated);
+    const key = Array.from(backend.files.keys()).find((k) =>
+      backend.files.get(k)?.includes("ws-tamper")
+    )!;
+    const rawDoc = JSON.parse(backend.files.get(key)!);
+    rawDoc.scans[0].counts.conclusive = 99;
+    backend.files.set(key, JSON.stringify(rawDoc));
+    const afterTamper = await storage.loadScanHistory("ws-tamper");
+    assert.equal(afterTamper.scans.length, 0);
+    assert.ok(
+      afterTamper.diagnostics.some(
+        (d) => d.code === "SECURITY_STORAGE_CORRUPTION_RECOVERED"
+      )
+    );
+
+    // Contract / auth-policy fingerprint change without changing ID, method, or path marks scan stale
+    const epBefore = {
+      method: "GET" as const,
+      path: "/api/profile",
+      confidence: "confirmed" as const,
+      openapiContract: {
+        parameters: [],
+        responses: [{ statusCode: 200 }],
+        securityAlternatives: [],
+        securityRequired: false,
+        securityExplicitlyPublic: true,
+      },
+    };
+    const fpBefore = buildEndpointSecurityFingerprint(epBefore, "public");
+    const fpAfter = buildEndpointSecurityFingerprint(epBefore, "required");
+    assert.notEqual(fpBefore, fpAfter);
+
+    const fpScan = makeSampleScan("scan_fp", "http://localhost:3000");
+    fpScan.endpointFingerprints = { ep_1: fpBefore };
+    fpScan.findings[0].endpointPath = "/api/users/123e4567-e89b-12d3-a456-426614174000";
+    const savedFp = await storage.saveScan("ws-fp", fpScan);
+    assert.equal(
+      savedFp.record.findings[0].endpointPath.includes("123e4567-e89b-12d3-a456-426614174000"),
+      false
+    );
+    assert.ok(savedFp.record.findings[0].endpointPath.includes("{id}"));
+
+    const staleCheck = await storage.loadScanHistory("ws-fp", {
+      endpointSignatures: new Map([
+        [
+          "ep_1",
+          {
+            endpointId: "ep_1",
+            method: "GET",
+            path: "/api/users/{id}",
+            fingerprint: fpAfter,
+          },
+        ],
+      ]),
+    });
+    assert.equal(staleCheck.scans[0].stale, true);
   });
 });

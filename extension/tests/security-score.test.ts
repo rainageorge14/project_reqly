@@ -404,4 +404,62 @@ describe("Security Coverage & Explainable Scoring Engine (Phase 3E)", () => {
       assert.ok(cov.byCategory[c]);
     }
   });
+
+  it("evaluates 70% eligibility using unrounded ratio, keeps omitted applicable counts per category, and treats suspected findings as non-conclusive (Phase 3E hardening)", () => {
+    // 69,999 / 100,000 = 69.999% -> rounds to 70 in 2dp, MUST still withhold!
+    const almost70 = makeScanSummary(
+      [
+        makeCheckResult(1, { outcome: "passed", conclusive: true }),
+        makeCheckResult(2, {
+          outcome: "finding",
+          confidence: "suspected",
+          conclusive: true, // tampered/optimistic flag must NOT make suspected check conclusive!
+          category: "authentication",
+        }),
+      ],
+      []
+    );
+    almost70.counts.candidateChecks = 100000;
+    almost70.counts.planned = 2;
+    almost70.counts.omittedDueToLimits = 99998;
+    almost70.counts.applicable = 100000;
+    almost70.counts.conclusive = 69999;
+
+    const scoreAlmost = calculateObservedSecurityScore(almost70);
+    assert.equal(scoreAlmost.score, null);
+    assert.ok(scoreAlmost.withholdingReasons.includes("COVERAGE_BELOW_THRESHOLD"));
+    // Suspected result should never count as conclusive in per-category breakdown
+    assert.equal(scoreAlmost.coverage.byCategory.authentication.conclusiveChecks, 0);
+
+    // Exact 7 / 10 (70.0%) passes threshold
+    const exact70 = calculateObservedSecurityScore(
+      makeScanSummary(
+        [
+          ...Array.from({ length: 7 }, (_, i) => makeCheckResult(i)),
+          ...Array.from({ length: 3 }, (_, i) =>
+            makeCheckResult(i + 7, { outcome: "skipped", executedNetworkRequest: false, conclusive: false })
+          ),
+        ],
+        []
+      )
+    );
+    assert.equal(exact70.score, 100);
+    assert.equal(exact70.withholdingReasons.length, 0);
+
+    // Per-category omitted applicable checks included cleanly
+    const withOmitted = makeScanSummary(
+      [makeCheckResult(1, { category: "security-headers" })],
+      []
+    );
+    withOmitted.planTruncated = true;
+    withOmitted.counts.candidateChecks = 5;
+    withOmitted.counts.omittedDueToLimits = 4;
+    withOmitted.counts.applicable = 5;
+    withOmitted.counts.omittedTotalByCategory = { "security-headers": 4 };
+    withOmitted.counts.omittedApplicableByCategory = { "security-headers": 4 };
+    const covOmitted = calculateSecurityCoverage(withOmitted);
+    assert.equal(covOmitted.byCategory["security-headers"].omittedDueToLimits, 4);
+    assert.equal(covOmitted.byCategory["security-headers"].applicableChecks, 5);
+    assert.equal(covOmitted.byCategory["security-headers"].conclusiveCoveragePercent, 20);
+  });
 });
