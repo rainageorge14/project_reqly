@@ -1,3 +1,13 @@
+import { randomUUID } from "node:crypto";
+import {
+  AiAnalysisTargetKind,
+  AiDiagnosticInput,
+  AiErrorCode,
+  AiFailureAnalysisResult,
+  AiManualResponseSnapshot,
+  AiProvider,
+  AiProviderStatus,
+} from "../types/ai";
 import {
   AuthenticationConfiguration,
   AuthSecretStatus,
@@ -14,6 +24,13 @@ import {
   DiscoveryPhaseStatus,
   ExtensionViewState,
   HostToWebviewMessage,
+  ManualAnalysisCandidateView,
+  PublicAiActiveJobView,
+  PublicAiAnalysisResultView,
+  PublicAiExtensionState,
+  PublicAiModelOption,
+  PublicAiPreparedPreview,
+  PublicAiPreparedTargetView,
   SecurityScanViewSummary,
   TestCaseViewItem,
   TestRunViewSummary,
@@ -78,9 +95,23 @@ import {
   MAX_EXECUTABLE_CASES_PER_RUN,
 } from "./test-runner";
 import { TestStorageService } from "./test-storage";
+import {
+  AiConsentAuthority,
+  AiFailureAnalyzer,
+  DEFAULT_RETRY_BASE_MS,
+  DEFAULT_RETRY_MAX_MS,
+  MAX_AI_ANALYSIS_DEADLINE_MS,
+} from "./ai-analyzer";
+import { AiAnalysisCache } from "./ai-cache";
+import { AiCredentialService, normalizeGeminiModelId } from "./ai-credentials";
+import { GEMINI_API_HOSTNAME, GeminiAiProvider } from "./ai-provider";
 
 const BASE_URL_STORAGE_KEY = "reqly.baseUrl";
 const AUTH_STATUSES_STORAGE_KEY = "reqly.authStatuses";
+const AI_SELECTED_MODEL_STORAGE_KEY = "reqly.ai.gemini.selectedModel";
+const MAX_MANUAL_AI_SNAPSHOTS = 10;
+const MAX_AI_SESSION_HISTORY_ITEMS = 15;
+const MAX_AI_SESSION_HISTORY_BYTES = 256 * 1024;
 
 export interface HostControllerLogger {
   info(message: string): void;
@@ -245,12 +276,70 @@ export class ReqlyHostController {
   } | null = null;
   private jobGeneration = 0;
 
+  // Phase 4E host-owned authoritative AI subsystem
+  private readonly aiCredentialService: AiCredentialService;
+  private readonly aiProvider: AiProvider;
+  private readonly aiConsentAuthority: AiConsentAuthority;
+  private readonly aiCache: AiAnalysisCache;
+  private readonly aiAnalyzer: AiFailureAnalyzer;
+
+  private readonly manualAnalysisSnapshots = new Map<
+    string,
+    {
+      workspaceScope: string;
+      endpointId?: string;
+      snapshot: AiManualResponseSnapshot;
+    }
+  >();
+  private readonly preparedTargetViews = new Map<
+    string,
+    {
+      targetView: PublicAiPreparedTargetView;
+      targetStillValid: () => boolean;
+      forceRefresh?: boolean;
+      runId?: string;
+      scanId?: string;
+    }
+  >();
+  private aiAvailableModels: PublicAiModelOption[] = [];
+  private aiLastError: { code: AiErrorCode | string; message: string } | undefined;
+  private aiActiveModelOp: {
+    seq: number;
+    kind: "discover" | "verify";
+    controller: AbortController;
+  } | null = null;
+  private aiModelOpSequence = 0;
+  private aiActiveJob: PublicAiActiveJobView | undefined;
+  private aiSessionHistory: PublicAiAnalysisResultView[] = [];
+  private aiSelectedSessionAnalysisId: string | undefined;
+  private aiActivePreparedId: string | undefined;
+  private aiConsentInFlight: {
+    opToken: number;
+    preparedId: string;
+    targetKind: AiAnalysisTargetKind;
+    invalidated: boolean;
+    invalidatedReason?: string;
+  } | null = null;
+  private aiConsentOpSequence = 0;
+  private aiActiveTargetKind: AiAnalysisTargetKind | undefined;
+  private aiActiveTargetInvalidated = false;
+  private aiHistoryEpoch = 0;
+
   constructor(
     private readonly deps: {
       env: HostEnvironmentAdapter;
       secretStore: SecretStore;
       historyStorage: HistoryStorageBackend;
       logger: HostControllerLogger;
+      aiDeps?: {
+        provider?: AiProvider;
+        requireVerifiedModel?: boolean;
+        deadlineMs?: number;
+        retryBaseMs?: number;
+        retryMaxMs?: number;
+        nowFn?: () => number;
+        sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
+      };
     }
   ) {
     this.workspaceScopeId = deps.env.getWorkspaceScopeId();
@@ -288,6 +377,48 @@ export class ReqlyHostController {
       authResolver: this.authResolver,
     });
     this.securityStorage = new SecurityStorageService(deps.historyStorage);
+
+    // Phase 4E: Initialize single host-owned AI subsystem cleanly without any network calls
+    this.aiCredentialService = new AiCredentialService(deps.secretStore, () => {
+      this.handleAiCredentialStateInvalidated();
+    });
+    try {
+      const savedModel = deps.env.getMetadata<unknown>(AI_SELECTED_MODEL_STORAGE_KEY);
+      if (typeof savedModel === "string") {
+        this.aiCredentialService.setSelectedModel("gemini", savedModel);
+        this.aiCredentialService.invalidateVerification("gemini");
+      }
+    } catch {
+      // Malformed non-secret metadata never breaks activation
+    }
+
+    const aiSecurityContext = {
+      isWorkspaceTrusted: () => this.deps.env.isWorkspaceTrusted(),
+    };
+    this.aiProvider =
+      deps.aiDeps?.provider ??
+      new GeminiAiProvider({
+        credentialService: this.aiCredentialService,
+        securityContext: aiSecurityContext,
+      });
+    this.aiConsentAuthority = new AiConsentAuthority(deps.aiDeps?.nowFn);
+    this.aiCache = new AiAnalysisCache({
+      nowFn: deps.aiDeps?.nowFn,
+    });
+    this.aiAnalyzer = new AiFailureAnalyzer({
+      provider: this.aiProvider,
+      credentialService: this.aiCredentialService,
+      consentAuthority: this.aiConsentAuthority,
+      cache: this.aiCache,
+      securityContext: aiSecurityContext,
+      logger: deps.logger,
+      requireVerifiedModel: deps.aiDeps?.requireVerifiedModel ?? true,
+      deadlineMs: deps.aiDeps?.deadlineMs ?? MAX_AI_ANALYSIS_DEADLINE_MS,
+      retryBaseMs: deps.aiDeps?.retryBaseMs ?? DEFAULT_RETRY_BASE_MS,
+      retryMaxMs: deps.aiDeps?.retryMaxMs ?? DEFAULT_RETRY_MAX_MS,
+      nowFn: deps.aiDeps?.nowFn,
+      sleepFn: deps.aiDeps?.sleepFn,
+    });
 
     const workspaces = deps.env.getWorkspaces();
     this.state = {
@@ -352,6 +483,38 @@ export class ReqlyHostController {
         : [],
       endpointAuthPolicies: { ...this.endpointAuthPolicies },
       sensitiveEndpointIds: Array.from(this.sensitiveEndpointIds),
+      aiState: this.state.aiState
+        ? {
+            ...this.state.aiState,
+            providerConfig: {
+              ...this.state.aiState.providerConfig,
+              availableModels: [...this.state.aiState.providerConfig.availableModels],
+              lastError: this.state.aiState.providerConfig.lastError
+                ? { ...this.state.aiState.providerConfig.lastError }
+                : undefined,
+            },
+            preparedPreview: this.state.aiState.preparedPreview
+              ? {
+                  ...this.state.aiState.preparedPreview,
+                  target: { ...this.state.aiState.preparedPreview.target },
+                  evidenceCatalog: [...this.state.aiState.preparedPreview.evidenceCatalog],
+                }
+              : undefined,
+            activeJob: this.state.aiState.activeJob
+              ? { ...this.state.aiState.activeJob }
+              : undefined,
+            latestResult: this.state.aiState.latestResult
+              ? { ...this.state.aiState.latestResult }
+              : undefined,
+            sessionHistory: [...this.state.aiState.sessionHistory],
+            lastError: this.state.aiState.lastError
+              ? { ...this.state.aiState.lastError }
+              : undefined,
+          }
+        : undefined,
+      latestManualAnalysisCandidate: this.state.latestManualAnalysisCandidate
+        ? { ...this.state.latestManualAnalysisCandidate }
+        : undefined,
     };
   }
 
@@ -395,9 +558,11 @@ export class ReqlyHostController {
         this.refreshAuthStatusesForOrigin(),
         this.reloadTestHistoryInternal(),
         this.reloadSecurityStateInternal(),
+        this.refreshAiStateProjection(),
       ]);
       this.syncGeneratedTestsProjection();
     } else {
+      await this.refreshAiStateProjection();
       this.syncGeneratedTestsProjection();
     }
     return this.getStateSnapshot();
@@ -416,6 +581,11 @@ export class ReqlyHostController {
           ? "Workspace folders changed."
           : "Workspace trust was revoked."
       );
+      this.cancelAiOperationsInternal(
+        workspaceChanged
+          ? "Workspace folders changed."
+          : "Workspace trust was revoked."
+      );
       for (const [, entry] of this.activeRequests) {
         entry.controller.abort();
       }
@@ -429,6 +599,10 @@ export class ReqlyHostController {
       this.configuredTestInputsByEndpoint = {};
       this.endpointAuthPolicies = {};
       this.sensitiveEndpointIds.clear();
+      this.manualAnalysisSnapshots.clear();
+      this.aiSessionHistory = [];
+      this.aiSelectedSessionAnalysisId = undefined;
+      this.aiLastError = undefined;
       this.state = {
         ...this.state,
         generatedTests: [],
@@ -442,6 +616,7 @@ export class ReqlyHostController {
         selectedHistoricalSecurityScanId: undefined,
         endpointAuthPolicies: {},
         sensitiveEndpointIds: [],
+        latestManualAnalysisCandidate: undefined,
       };
       await Promise.all([
         this.reloadHistoryInternal(),
@@ -451,6 +626,7 @@ export class ReqlyHostController {
     }
 
     await this.refreshAuthStatusesForOrigin();
+    await this.refreshAiStateProjection();
     this.syncGeneratedTestsProjection();
     this.emitStateSync();
   }
@@ -664,6 +840,57 @@ export class ReqlyHostController {
 
       case "setEndpointSecurityPolicy":
         await this.handleSetEndpointSecurityPolicy(msg.payload);
+        return;
+
+      case "openAiAnalysisView":
+        this.state = { ...this.state, activeSection: "ai-analysis" };
+        hooks?.openDashboardPanel?.();
+        await this.refreshAiStateProjection();
+        this.emitStateSync();
+        return;
+
+      case "configureAiApiKey":
+        await this.handleConfigureAiApiKey(msg.payload?.mode);
+        return;
+
+      case "clearAiApiKey":
+        await this.handleClearAiApiKey();
+        return;
+
+      case "discoverAiModels":
+        await this.handleDiscoverAiModels();
+        return;
+
+      case "selectAiModel":
+        await this.handleSelectAiModel(msg.payload.model);
+        return;
+
+      case "verifyAiModel":
+        await this.handleVerifyAiModel(msg.payload?.model);
+        return;
+
+      case "prepareAiAnalysis":
+        await this.handlePrepareAiAnalysis(msg.payload, hooks);
+        return;
+
+      case "confirmAiAnalysis":
+        await this.handleConfirmAiAnalysis(msg.payload);
+        return;
+
+      case "declineAiAnalysis":
+        await this.handleDeclineAiAnalysis(msg.payload.preparedId);
+        return;
+
+      case "cancelAiAnalysis":
+        this.handleCancelAiAnalysis();
+        return;
+
+      case "clearAiCache":
+        await this.handleClearAiCache();
+        return;
+
+      case "selectAiSessionResult":
+        await this.handleSelectAiSessionResult(msg.payload.analysisId);
         return;
     }
   }
@@ -901,6 +1128,7 @@ export class ReqlyHostController {
     if (previousOrigin !== nextOrigin) {
       this.jobGeneration += 1;
       this.cancelActiveBackgroundJobInternal("Target origin changed.");
+      this.cancelAiOperationsInternal("Target origin changed.");
       this.state = {
         ...this.state,
         activeJob: undefined,
@@ -924,6 +1152,7 @@ export class ReqlyHostController {
     await Promise.all([
       this.refreshAuthStatusesForOrigin(),
       this.reloadSecurityStateInternal(),
+      this.refreshAiStateProjection(),
     ]);
 
     // Ensure auth config isn't pointing to a key unavailable in the new target origin
@@ -1257,6 +1486,20 @@ export class ReqlyHostController {
 
       if (result.ok) {
         if (!isStaleSequence && !endpointChangedSinceDispatch) {
+          let manualCandidate: ManualAnalysisCandidateView | undefined;
+          if (result.response.status >= 400) {
+            manualCandidate = this.recordManualAnalysisSnapshot({
+              endpointId: snapshotConfig.endpointId,
+              method: snapshotConfig.method,
+              pathTemplate: snapshotConfig.path,
+              status: result.response.status,
+              latencyMs: result.response.latencyMs,
+              sizeBytes: result.response.sizeBytes,
+              contentType: result.response.contentType,
+              truncated: Boolean(result.response.truncated),
+              redirected: Boolean(result.response.redirected),
+            });
+          }
           this.state = {
             ...this.state,
             activeRequestId:
@@ -1266,6 +1509,7 @@ export class ReqlyHostController {
             lastResponse: result.response,
             lastResponseEndpointId: snapshotConfig.endpointId,
             lastRequestError: undefined,
+            latestManualAnalysisCandidate: manualCandidate,
           };
           this.emit({
             type: "requestCompleted",
@@ -1276,6 +1520,19 @@ export class ReqlyHostController {
         }
       } else {
         if (!isStaleSequence && !endpointChangedSinceDispatch) {
+          const manualCandidate = !result.error.cancelled
+            ? this.recordManualAnalysisSnapshot({
+                endpointId: snapshotConfig.endpointId,
+                method: snapshotConfig.method,
+                pathTemplate: snapshotConfig.path,
+                status: 0,
+                latencyMs: result.error.latencyMs ?? 0,
+                sizeBytes: 0,
+                contentType: undefined,
+                truncated: false,
+                transportErrorCode: result.error.code,
+              })
+            : undefined;
           this.state = {
             ...this.state,
             activeRequestId:
@@ -1283,6 +1540,7 @@ export class ReqlyHostController {
                 ? undefined
                 : this.state.activeRequestId,
             lastRequestError: result.error,
+            latestManualAnalysisCandidate: manualCandidate,
           };
           this.emit({
             type: "requestFailed",
@@ -1335,13 +1593,13 @@ export class ReqlyHostController {
   }
 
   private async handleClearHistory(): Promise<void> {
-    if (this.state.history.length === 0) {
+    if (this.state.history.length === 0 && this.manualAnalysisSnapshots.size === 0) {
       return;
     }
 
     const confirmed = await this.deps.env.confirmModal({
       message: "Clear local request history for this workspace?",
-      detail: `Removes ${this.state.history.length} sanitized history entry(ies) from extension storage.`,
+      detail: `Removes ${this.state.history.length} sanitized history entry(ies) and any prepared manual response AI snapshots from extension storage.`,
       confirmLabel: "Clear History",
     });
     if (!confirmed) {
@@ -1350,14 +1608,58 @@ export class ReqlyHostController {
 
     await this.historyService.clearHistory(this.workspaceScopeId);
     await this.reloadHistoryInternal();
+    this.invalidateManualAiStateInternal();
+    await this.refreshAiStateProjection();
     this.emit({ type: "historyUpdated", payload: { history: [] } });
     this.emitStateSync();
+  }
+
+  public notifyDashboardPanelDisposed(): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.aiConsentInFlight) {
+      this.aiConsentInFlight.invalidated = true;
+      this.aiConsentInFlight.invalidatedReason =
+        "AI Analysis dashboard panel was closed while confirmation was pending.";
+    }
+    this.aiAnalyzer.invalidateAllPrepared();
+    this.preparedTargetViews.clear();
+    this.aiActivePreparedId = undefined;
+    if (this.state.aiState) {
+      this.state = {
+        ...this.state,
+        aiState: {
+          ...this.state.aiState,
+          preparedPreview: undefined,
+        },
+      };
+    }
+    void this.refreshAiStateProjection().then(() => {
+      if (!this.disposed) {
+        this.emitStateSync();
+      }
+    });
   }
 
   public dispose(): void {
     this.disposed = true;
     this.jobGeneration += 1;
+    this.aiConsentOpSequence += 1;
+    if (this.aiConsentInFlight) {
+      this.aiConsentInFlight.invalidated = true;
+      this.aiConsentInFlight.invalidatedReason = "Extension disposed.";
+      this.aiConsentInFlight = null;
+    }
     this.cancelActiveBackgroundJobInternal("Extension disposed.");
+    this.cancelAiOperationsInternal("Extension disposed.");
+    this.aiAnalyzer.dispose();
+    this.aiConsentAuthority.clear();
+    this.aiCache.clear();
+    this.manualAnalysisSnapshots.clear();
+    this.preparedTargetViews.clear();
+    this.aiSessionHistory = [];
+    this.aiAvailableModels = [];
     if (this.activeScanToken) {
       this.activeScanToken.isCancellationRequested = true;
       this.activeScanToken = null;
@@ -2683,6 +2985,1384 @@ export class ReqlyHostController {
     };
     await this.reloadSecurityStateInternal();
     this.syncGeneratedTestsProjection();
+    this.emitStateSync();
+  }
+
+  // ============================================================================
+  // Phase 4E: Grounded AI Integration, Configuration, Consent & Projections
+  // ============================================================================
+
+  private recordManualAnalysisSnapshot(params: {
+    endpointId?: string;
+    method: HttpMethod;
+    pathTemplate: string;
+    status: number;
+    latencyMs: number;
+    sizeBytes: number;
+    contentType?: string;
+    truncated: boolean;
+    redirected?: boolean;
+    transportErrorCode?: AiManualResponseSnapshot["transportErrorCode"];
+  }): ManualAnalysisCandidateView {
+    const snapshotId = randomUUID();
+    const capturedAt = new Date().toISOString();
+    const snapshot: AiManualResponseSnapshot = {
+      snapshotId,
+      capturedAt,
+      method: params.method,
+      pathTemplate: params.pathTemplate,
+      status: params.status,
+      latencyMs: params.latencyMs,
+      sizeBytes: params.sizeBytes,
+      contentType: params.contentType,
+      truncated: params.truncated,
+      redirected: params.redirected,
+      transportErrorCode: params.transportErrorCode,
+    };
+    while (this.manualAnalysisSnapshots.size >= MAX_MANUAL_AI_SNAPSHOTS) {
+      const oldest = this.manualAnalysisSnapshots.keys().next().value;
+      if (oldest === undefined) break;
+      this.manualAnalysisSnapshots.delete(oldest);
+    }
+    this.manualAnalysisSnapshots.set(snapshotId, {
+      workspaceScope: this.workspaceScopeId,
+      endpointId: params.endpointId,
+      snapshot,
+    });
+    return {
+      snapshotId,
+      endpointId: params.endpointId,
+      method: params.method,
+      localPath: params.pathTemplate,
+      status: params.status >= 100 ? params.status : null,
+      transportErrorCode: params.transportErrorCode,
+      capturedAt,
+    };
+  }
+
+  private invalidateManualAiStateInternal(): void {
+    this.manualAnalysisSnapshots.clear();
+    if (this.aiConsentInFlight?.targetKind === "manual-response") {
+      this.aiConsentInFlight.invalidated = true;
+      this.aiConsentInFlight.invalidatedReason =
+        "Manual request history was cleared before dispatch.";
+    }
+    const manualPreparedIds: string[] = [];
+    for (const [preparedId, meta] of this.preparedTargetViews.entries()) {
+      if (meta.targetView.targetKind === "manual-response") {
+        manualPreparedIds.push(preparedId);
+      }
+    }
+    for (const preparedId of manualPreparedIds) {
+      this.aiAnalyzer.discardPreparedSnapshot(preparedId);
+      this.preparedTargetViews.delete(preparedId);
+      if (this.aiActivePreparedId === preparedId) {
+        this.aiActivePreparedId = undefined;
+      }
+    }
+    if (
+      this.aiAnalyzer.isAnalysisActive() &&
+      this.aiActiveTargetKind === "manual-response"
+    ) {
+      this.aiActiveTargetInvalidated = true;
+      this.aiAnalyzer.cancelActiveAnalysis();
+      this.aiActiveJob = undefined;
+    }
+    this.aiCache.invalidateByTargetKind("manual-response");
+    this.state = {
+      ...this.state,
+      latestManualAnalysisCandidate: undefined,
+    };
+  }
+
+  private handleAiCredentialStateInvalidated(): void {
+    this.aiModelOpSequence += 1;
+    if (this.aiActiveModelOp) {
+      this.aiActiveModelOp.controller.abort();
+      this.aiActiveModelOp = null;
+    }
+    if (this.aiConsentInFlight) {
+      this.aiConsentInFlight.invalidated = true;
+      this.aiConsentInFlight.invalidatedReason =
+        "Gemini credential or model configuration changed while confirmation was pending.";
+    }
+    if (this.aiAnalyzer.isAnalysisActive()) {
+      this.aiActiveTargetInvalidated = true;
+    }
+    this.aiAnalyzer.cancelActiveAnalysis();
+    this.aiAnalyzer.invalidateAllPrepared();
+    this.preparedTargetViews.clear();
+    this.aiActivePreparedId = undefined;
+    this.aiActiveJob = undefined;
+    const rev = this.aiCredentialService.getCredentialRevision("gemini");
+    this.aiCache.invalidateForCredentialChange("gemini", rev);
+  }
+
+  private cancelAiOperationsInternal(reason: string): void {
+    this.aiModelOpSequence += 1;
+    if (this.aiActiveModelOp) {
+      this.aiActiveModelOp.controller.abort();
+      this.aiActiveModelOp = null;
+    }
+    if (this.aiConsentInFlight) {
+      this.aiConsentInFlight.invalidated = true;
+      this.aiConsentInFlight.invalidatedReason = reason;
+    }
+    if (this.aiAnalyzer.isAnalysisActive()) {
+      this.aiActiveTargetInvalidated = true;
+      this.aiAnalyzer.cancelActiveAnalysis();
+      this.deps.logger.info(`Cancelled active AI operation: ${reason}`);
+    }
+    this.aiAnalyzer.invalidateAllPrepared();
+    this.preparedTargetViews.clear();
+    this.aiActivePreparedId = undefined;
+    this.aiActiveJob = undefined;
+  }
+
+  private toPublicAiResultView(
+    internal: AiFailureAnalysisResult,
+    targetLabel: string,
+    refMeta?: { runId?: string; scanId?: string }
+  ): PublicAiAnalysisResultView {
+    return {
+      analysisId: internal.analysisId,
+      targetKind: internal.target.targetKind,
+      targetId: internal.target.targetId,
+      runId: refMeta?.runId,
+      scanId: refMeta?.scanId,
+      targetLabel,
+      provider: internal.provider,
+      model: internal.model,
+      generatedAt: internal.generatedAt,
+      digestFingerprint: internal.digestFingerprint,
+      cached: internal.cached,
+      advisoryNotice: internal.advisoryNotice,
+      deterministicEvidence: internal.deterministicEvidence.map((e) => ({
+        evidenceId: e.evidenceId,
+        sourceKind: e.sourceKind,
+        code: e.code,
+        summary: e.summary,
+      })),
+      analysis: {
+        summary: internal.analysis.summary,
+        observedEvidence: internal.analysis.observedEvidence.map((o) => ({
+          evidenceId: o.evidenceId,
+          sourceKind: o.sourceKind,
+          code: o.code,
+          summary: o.summary,
+        })),
+        possibleCauses: [...internal.analysis.possibleCauses],
+        category: internal.analysis.category,
+        confidence: internal.analysis.confidence,
+        recommendedFixes: [...internal.analysis.recommendedFixes],
+        verificationSteps: [...internal.analysis.verificationSteps],
+        limitations: [...internal.analysis.limitations],
+        advisoryNotice: internal.analysis.advisoryNotice,
+      },
+      usage: internal.usage
+        ? {
+            promptTokenCount: internal.usage.promptTokenCount,
+            candidatesTokenCount: internal.usage.candidatesTokenCount,
+            totalTokenCount: internal.usage.totalTokenCount,
+            latencyMs: internal.usage.latencyMs,
+          }
+        : undefined,
+    };
+  }
+
+  private pushAiSessionHistory(view: PublicAiAnalysisResultView): void {
+    const deduped = this.aiSessionHistory.filter(
+      (item) => item.analysisId !== view.analysisId
+    );
+    const next = [view, ...deduped].slice(0, MAX_AI_SESSION_HISTORY_ITEMS);
+    while (
+      next.length > 1 &&
+      Buffer.byteLength(JSON.stringify(next), "utf8") > MAX_AI_SESSION_HISTORY_BYTES
+    ) {
+      next.pop();
+    }
+    this.aiSessionHistory = next;
+    this.aiSelectedSessionAnalysisId = view.analysisId;
+  }
+
+  private async buildPublicAiState(): Promise<PublicAiExtensionState> {
+    let status: AiProviderStatus;
+    try {
+      status = await this.aiCredentialService.getProviderStatus("gemini");
+    } catch {
+      status = {
+        provider: "gemini",
+        hasApiKey: false,
+        selectedModel: this.aiCredentialService.getSelectedModel("gemini"),
+        modelStatus: "unverified",
+        credentialRevision: "",
+      };
+    }
+
+    let preparedPreview: PublicAiPreparedPreview | undefined;
+    if (this.aiActivePreparedId) {
+      const prepared = this.aiAnalyzer.getPreparedSnapshot(this.aiActivePreparedId);
+      const targetMeta = this.preparedTargetViews.get(this.aiActivePreparedId);
+      if (prepared && targetMeta) {
+        preparedPreview = {
+          preparedId: prepared.preparedId,
+          provider: prepared.provider,
+          model: prepared.model,
+          destinationHost: GEMINI_API_HOSTNAME,
+          target: { ...targetMeta.targetView },
+          digestFingerprint: prepared.promptPackage.digestFingerprint,
+          promptSchemaVersion: prepared.promptPackage.promptSchemaVersion,
+          contextPreviewJson: prepared.promptPackage.contextPreview,
+          evidenceCatalog: prepared.promptPackage.evidenceCatalog.map((e) => ({
+            evidenceId: e.evidenceId,
+            sourceKind: e.sourceKind,
+            code: e.code,
+            summary: e.summary,
+          })),
+          systemInstruction: prepared.promptPackage.systemInstruction,
+          exactUserPrompt: prepared.promptPackage.userPrompt,
+          totalPromptBytes: prepared.promptPackage.totalPromptBytes,
+          truncated: prepared.promptPackage.truncated,
+          forceRefresh: targetMeta.forceRefresh,
+          createdAt: prepared.createdAt,
+          expiresAt: prepared.expiresAt,
+        };
+      } else {
+        this.preparedTargetViews.delete(this.aiActivePreparedId);
+        this.aiActivePreparedId = undefined;
+      }
+    }
+
+    const latestResult =
+      this.aiSessionHistory.find(
+        (item) => item.analysisId === this.aiSelectedSessionAnalysisId
+      ) ?? this.aiSessionHistory[0];
+
+    return {
+      providerConfig: {
+        provider: "gemini",
+        hasApiKey: status.hasApiKey,
+        selectedModel: status.selectedModel,
+        modelStatus: status.modelStatus,
+        availableModels: this.aiAvailableModels.map((m) => ({ ...m })),
+        isDiscoveringModels: this.aiActiveModelOp?.kind === "discover",
+        isVerifyingModel: this.aiActiveModelOp?.kind === "verify",
+        lastVerifiedAt: status.lastVerifiedAt,
+        lastError: this.aiLastError
+          ? {
+              code: this.aiLastError.code as AiErrorCode,
+              message: this.aiLastError.message,
+            }
+          : undefined,
+      },
+      preparedPreview,
+      activeJob: this.aiActiveJob ? { ...this.aiActiveJob } : undefined,
+      latestResult,
+      selectedSessionAnalysisId: this.aiSelectedSessionAnalysisId,
+      sessionHistory: [...this.aiSessionHistory],
+      lastError: this.aiLastError ? { ...this.aiLastError } : undefined,
+    };
+  }
+
+  private async refreshAiStateProjection(): Promise<void> {
+    const aiState = await this.buildPublicAiState();
+    this.state = { ...this.state, aiState };
+  }
+
+  private async handleConfigureAiApiKey(
+    mode?: "configure" | "replace"
+  ): Promise<void> {
+    const res = await this.aiCredentialService.configureApiKeyInteractive(
+      this.deps.env,
+      { provider: "gemini", mode }
+    );
+    if (res.status === "cancelled") {
+      return;
+    }
+    if (res.status === "invalid") {
+      this.aiLastError = { code: "AI_KEY_INVALID", message: res.reason };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    this.aiLastError = undefined;
+    this.aiAvailableModels = [];
+    this.deps.logger.info("Gemini BYOK API key updated in VS Code SecretStorage.");
+    await this.refreshAiStateProjection();
+    this.emitStateSync();
+  }
+
+  private async handleClearAiApiKey(): Promise<void> {
+    const hasKey = await this.aiCredentialService.hasApiKey("gemini");
+    if (!hasKey) {
+      return;
+    }
+    const confirmed = await this.deps.env.confirmModal({
+      message: "Remove stored Google Gemini API key from VS Code SecretStorage?",
+      detail:
+        "Existing model verification, prepared previews, and outstanding AI consent approvals will be invalidated immediately.",
+      confirmLabel: "Remove Gemini Key",
+    });
+    if (!confirmed) {
+      return;
+    }
+    await this.aiCredentialService.deleteApiKey("gemini");
+    this.aiAvailableModels = [];
+    this.aiLastError = undefined;
+    this.aiCache.invalidateForCredentialChange("gemini");
+    await this.refreshAiStateProjection();
+    this.emitStateSync();
+  }
+
+  private async handleDiscoverAiModels(): Promise<void> {
+    if (!this.deps.env.isWorkspaceTrusted()) {
+      this.aiLastError = {
+        code: "AI_ACCESS_DENIED",
+        message: "External AI model discovery is disabled in Restricted Mode.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+    if (this.aiActiveModelOp || this.aiAnalyzer.isAnalysisActive() || this.aiConsentInFlight !== null) {
+      this.aiLastError = {
+        code: "AI_CONCURRENT_BLOCKED",
+        message:
+          "Another AI model operation, confirmation prompt, or failure analysis job is already running.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const opSeq = ++this.aiModelOpSequence;
+    const controller = new AbortController();
+    this.aiActiveModelOp = { seq: opSeq, kind: "discover", controller };
+    this.aiLastError = undefined;
+
+    try {
+      const hasKey = await this.aiCredentialService.hasApiKey("gemini");
+      if (this.disposed || opSeq !== this.aiModelOpSequence || controller.signal.aborted) {
+        return;
+      }
+      if (!hasKey) {
+        this.aiLastError = {
+          code: "AI_KEY_MISSING",
+          message: "Configure a Google Gemini API key before discovering available models.",
+        };
+        return;
+      }
+
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+
+      const res = await this.aiProvider.listModels({
+        signal: controller.signal,
+        maxModels: 50,
+      });
+      if (this.disposed || opSeq !== this.aiModelOpSequence || controller.signal.aborted) {
+        return;
+      }
+      if (!this.deps.env.isWorkspaceTrusted()) {
+        this.aiLastError = {
+          code: "AI_ACCESS_DENIED",
+          message: "Workspace trust is no longer granted; model discovery results were discarded.",
+        };
+        return;
+      }
+      if (!res.ok) {
+        this.aiLastError = { code: res.error.code, message: res.error.message };
+      } else {
+        this.aiAvailableModels = res.models.map((m) => ({
+          id: m.id,
+          displayName: m.displayName,
+          description: m.description,
+          supportsGenerateContent: true,
+          metadataVerifiedOnly: true,
+        }));
+      }
+    } finally {
+      if (this.aiActiveModelOp?.seq === opSeq) {
+        this.aiActiveModelOp = null;
+      }
+      if (!this.disposed) {
+        await this.refreshAiStateProjection();
+        this.emitStateSync();
+      }
+    }
+  }
+
+  private async handleSelectAiModel(rawModel: string): Promise<void> {
+    if (!this.deps.env.isWorkspaceTrusted()) {
+      this.aiLastError = {
+        code: "AI_ACCESS_DENIED",
+        message: "Gemini model selection is disabled in Restricted Mode.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const check = normalizeGeminiModelId(rawModel);
+    if (!check.valid) {
+      this.aiLastError = { code: "AI_MODEL_UNSUPPORTED", message: check.reason };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const previousModel = this.aiCredentialService.getSelectedModel("gemini");
+    const setRes = this.aiCredentialService.setSelectedModel("gemini", check.modelId);
+    if (!setRes.ok) {
+      this.aiLastError = { code: "AI_MODEL_UNSUPPORTED", message: setRes.reason };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    if (previousModel !== setRes.model) {
+      this.aiCache.invalidateForModel("gemini", previousModel);
+      await this.deps.env.setMetadata(AI_SELECTED_MODEL_STORAGE_KEY, setRes.model);
+    }
+    this.aiLastError = undefined;
+    await this.refreshAiStateProjection();
+    this.emitStateSync();
+  }
+
+  private async handleVerifyAiModel(rawModel?: string): Promise<void> {
+    if (!this.deps.env.isWorkspaceTrusted()) {
+      this.aiLastError = {
+        code: "AI_ACCESS_DENIED",
+        message: "External AI model verification requires a trusted workspace.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+    if (this.aiActiveModelOp || this.aiAnalyzer.isAnalysisActive() || this.aiConsentInFlight !== null) {
+      this.aiLastError = {
+        code: "AI_CONCURRENT_BLOCKED",
+        message:
+          "Another AI model operation, confirmation prompt, or failure analysis job is already running.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const targetModel = rawModel
+      ? rawModel
+      : this.aiCredentialService.getSelectedModel("gemini");
+    const normalized = normalizeGeminiModelId(targetModel);
+    if (!normalized.valid) {
+      this.aiLastError = { code: "AI_MODEL_UNSUPPORTED", message: normalized.reason };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const opSeq = ++this.aiModelOpSequence;
+    const controller = new AbortController();
+    this.aiActiveModelOp = { seq: opSeq, kind: "verify", controller };
+    this.aiLastError = undefined;
+
+    try {
+      const hasKey = await this.aiCredentialService.hasApiKey("gemini");
+      if (this.disposed || opSeq !== this.aiModelOpSequence || controller.signal.aborted) {
+        return;
+      }
+      if (!hasKey) {
+        this.aiLastError = {
+          code: "AI_KEY_MISSING",
+          message: "Configure a Google Gemini API key before verifying the model.",
+        };
+        return;
+      }
+
+      if (this.aiCredentialService.getSelectedModel("gemini") !== normalized.modelId) {
+        const previousModel = this.aiCredentialService.getSelectedModel("gemini");
+        const setRes = this.aiCredentialService.setSelectedModel("gemini", normalized.modelId);
+        if (!setRes.ok) {
+          this.aiLastError = { code: "AI_MODEL_UNSUPPORTED", message: setRes.reason };
+          return;
+        }
+        if (previousModel !== setRes.model) {
+          this.aiCache.invalidateForModel("gemini", previousModel);
+          await this.deps.env.setMetadata(AI_SELECTED_MODEL_STORAGE_KEY, setRes.model);
+        }
+      }
+
+      if (!this.deps.env.isWorkspaceTrusted()) {
+        this.aiLastError = {
+          code: "AI_ACCESS_DENIED",
+          message: "External AI model verification requires a trusted workspace.",
+        };
+        return;
+      }
+
+      const revBefore = this.aiCredentialService.getCredentialRevision("gemini");
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+
+      const result = await this.aiProvider.verifyModel(normalized.modelId, {
+        signal: controller.signal,
+      });
+      if (
+        this.disposed ||
+        opSeq !== this.aiModelOpSequence ||
+        controller.signal.aborted ||
+        revBefore !== this.aiCredentialService.getCredentialRevision("gemini") ||
+        this.aiCredentialService.getSelectedModel("gemini") !== normalized.modelId
+      ) {
+        // Stale verification response discarded without altering current model state
+        return;
+      }
+      if (!this.deps.env.isWorkspaceTrusted()) {
+        this.aiLastError = {
+          code: "AI_ACCESS_DENIED",
+          message: "Workspace trust is no longer granted; model verification results were discarded.",
+        };
+        return;
+      }
+
+      if (result.status !== "verified" || !result.modelMetadata) {
+        this.aiLastError = result.error
+          ? { code: result.error.code, message: result.error.message }
+          : {
+              code: "AI_MODEL_UNSUPPORTED",
+              message: `Model "${normalized.modelId}" failed verification.`,
+            };
+      } else {
+        const idx = this.aiAvailableModels.findIndex(
+          (m) => m.id === result.modelMetadata!.id
+        );
+        const option: PublicAiModelOption = {
+          id: result.modelMetadata.id,
+          displayName: result.modelMetadata.displayName,
+          description: result.modelMetadata.description,
+          supportsGenerateContent: true,
+          metadataVerifiedOnly: true,
+        };
+        if (idx >= 0) {
+          this.aiAvailableModels[idx] = option;
+        } else {
+          this.aiAvailableModels = [option, ...this.aiAvailableModels].slice(0, 100);
+        }
+      }
+    } finally {
+      if (this.aiActiveModelOp?.seq === opSeq) {
+        this.aiActiveModelOp = null;
+      }
+      if (!this.disposed) {
+        await this.refreshAiStateProjection();
+        this.emitStateSync();
+      }
+    }
+  }
+
+  private async resolveHostDiagnosticTarget(payload: {
+    targetKind: AiAnalysisTargetKind;
+    targetId: string;
+    runId?: string;
+    scanId?: string;
+  }): Promise<
+    | {
+        ok: true;
+        input: AiDiagnosticInput;
+        targetView: PublicAiPreparedTargetView;
+        targetStillValid: () => boolean;
+      }
+    | { ok: false; code: AiErrorCode; message: string }
+  > {
+    const scopeSnapshot = this.workspaceScopeId;
+    const originSnapshot = new URL(this.state.baseUrl).origin;
+
+    if (payload.targetKind === "failed-test") {
+      const requestedRunId = payload.runId ?? this.state.latestTestRun?.runId;
+      if (!requestedRunId) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: "No automated test run identity matches the requested test result.",
+        };
+      }
+
+      const currentOrigin = new URL(this.state.baseUrl).origin;
+      let run: TestRunViewSummary | undefined =
+        this.state.latestTestRun?.runId === requestedRunId
+          ? this.state.latestTestRun
+          : undefined;
+
+      if (!run) {
+        const validIds = new Set(this.state.endpoints.map((e) => e.id));
+        const persistedState = await this.testStorage.loadState(
+          this.workspaceScopeId,
+          validIds.size > 0 ? validIds : undefined
+        );
+        const match = persistedState.runs.find(
+          (r) => r.runId === requestedRunId && r.targetOrigin === currentOrigin
+        );
+        if (match) {
+          run = {
+            runId: match.runId,
+            scope: match.scope,
+            workspaceFolder: match.workspaceFolder,
+            targetOrigin: match.targetOrigin,
+            status: match.status,
+            startedAt: match.startedAt,
+            completedAt: match.completedAt,
+            durationMs: match.durationMs,
+            allowMutatingMethods: match.allowMutatingMethods,
+            totalSelected: match.counts.total,
+            totalExecutableLimitReached: match.totalExecutableLimitReached,
+            counts: match.counts,
+            diagnostics: [],
+            results: match.results.map((r) => ({
+              testCaseId: r.testCaseId,
+              endpointId: r.endpointId,
+              workspaceFolder: match.workspaceFolder,
+              method: r.method,
+              pathTemplate: r.pathTemplate,
+              category: r.category,
+              variant: r.variant,
+              confidence: r.confidence,
+              status: r.status,
+              startedAt: match.startedAt,
+              completedAt: match.completedAt,
+              durationMs: r.durationMs,
+              httpStatus: r.httpStatus,
+              httpLatencyMs: r.httpLatencyMs,
+              responseSizeBytes: r.responseSizeBytes,
+              skipCode: r.skipCode,
+              transportErrorCode: r.transportErrorCode,
+              assertionSummary: r.assertionSummary,
+              assertions: r.assertions.map((a) => ({
+                assertionId: a.assertionId,
+                type: a.type,
+                provenance: a.provenance,
+                strict: a.strict,
+                outcome: a.outcome,
+                message: `${a.type}: ${a.outcome}`,
+                diagnostics: a.diagnosticCodes.map((code) => ({
+                  code,
+                  severity: a.outcome === "failed" ? "error" : "info",
+                  message: code,
+                })),
+              })),
+              diagnostics: [],
+            })),
+            isHistorical: true,
+          };
+        }
+      }
+
+      if (!run) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: `Automated test run "${requestedRunId}" could not be found in the active workspace.`,
+        };
+      }
+
+      if (
+        this.state.workspaceNames.length > 0 &&
+        run.workspaceFolder &&
+        run.workspaceFolder !== "workspace" &&
+        !this.state.workspaceNames.includes(run.workspaceFolder)
+      ) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: "Test run belongs to a different workspace folder and was rejected.",
+        };
+      }
+
+      const testResult = run.results.find((r) => r.testCaseId === payload.targetId);
+      if (!testResult) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: `Test case "${payload.targetId}" does not exist in run "${requestedRunId}".`,
+        };
+      }
+
+      if (
+        testResult.status === "passed" ||
+        testResult.status === "skipped" ||
+        testResult.status === "cancelled"
+      ) {
+        return {
+          ok: false,
+          code: "AI_INVALID_CONTEXT",
+          message: `Test outcome "${testResult.status}" is not an eligible failure for AI analysis.`,
+        };
+      }
+
+      if (
+        testResult.httpStatus === null &&
+        testResult.assertions.length === 0 &&
+        !testResult.transportErrorCode
+      ) {
+        return {
+          ok: false,
+          code: "AI_INVALID_CONTEXT",
+          message:
+            "This historical test record lacks sufficient diagnostic evidence (HTTP status, assertions, or transport error) for AI analysis.",
+        };
+      }
+
+      const endpoint = this.state.endpoints.find((e) => e.id === testResult.endpointId);
+      const runIdSnapshot = run.runId;
+      return {
+        ok: true,
+        input: { kind: "failed-test", testResult, endpoint },
+        targetView: {
+          targetKind: "failed-test",
+          targetId: testResult.testCaseId,
+          method: testResult.method,
+          localPathTemplate: testResult.pathTemplate,
+          sourceSummary: `${run.isHistorical ? "Historical" : "Latest"} Test Run · ${testResult.category}`,
+          observedStatus: testResult.httpStatus,
+          outcomeSummary: `${testResult.status}${testResult.transportErrorCode ? ` (${testResult.transportErrorCode})` : ""}`,
+        },
+        targetStillValid: () => {
+          if (this.workspaceScopeId !== scopeSnapshot) return false;
+          if (new URL(this.state.baseUrl).origin !== originSnapshot) return false;
+          const liveRun = this.state.latestTestRun;
+          if (liveRun && liveRun.runId === runIdSnapshot) {
+            return liveRun.results.some((r) => r.testCaseId === testResult.testCaseId);
+          }
+          return (
+            this.state.testRunHistory?.some((r) => r.runId === runIdSnapshot) ?? false
+          );
+        },
+      };
+    }
+
+    if (payload.targetKind === "security-finding") {
+      const requestedScanId = payload.scanId ?? this.state.latestSecurityScan?.scanId;
+      if (!requestedScanId) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: "No security scan identity matches the selected finding.",
+        };
+      }
+
+      const currentOrigin = new URL(this.state.baseUrl).origin;
+      let scan: SecurityScanViewSummary | undefined =
+        this.state.latestSecurityScan?.scanId === requestedScanId
+          ? this.state.latestSecurityScan
+          : undefined;
+
+      if (!scan) {
+        const persisted = await this.securityStorage.loadScanHistory(
+          this.workspaceScopeId,
+          { targetOrigin: currentOrigin }
+        );
+        const match = persisted.scans.find((s) => s.scanId === requestedScanId);
+        if (match) {
+          scan = this.toSecurityScanViewFromPersisted(match, true);
+        }
+      }
+
+      if (!scan) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: `Security scan "${requestedScanId}" could not be found in the active workspace.`,
+        };
+      }
+
+      if (
+        this.state.workspaceNames.length > 0 &&
+        scan.workspaceFolder &&
+        scan.workspaceFolder !== "workspace" &&
+        !this.state.workspaceNames.includes(scan.workspaceFolder)
+      ) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: "Security scan belongs to a different workspace folder and was rejected.",
+        };
+      }
+
+      const finding = scan.findings.find((f) => f.findingId === payload.targetId);
+      if (!finding) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: `Security finding "${payload.targetId}" does not exist in scan "${requestedScanId}".`,
+        };
+      }
+
+      if (!finding.evidenceCode) {
+        return {
+          ok: false,
+          code: "AI_INVALID_CONTEXT",
+          message:
+            "This security finding record lacks sufficient deterministic evidence for AI explanation.",
+        };
+      }
+
+      const endpoint = this.state.endpoints.find((e) => e.id === finding.endpointId);
+      const scanIdSnapshot = scan.scanId;
+      return {
+        ok: true,
+        input: { kind: "security-finding", finding, endpoint },
+        targetView: {
+          targetKind: "security-finding",
+          targetId: finding.findingId,
+          method: finding.method,
+          localPathTemplate: finding.endpointPath,
+          sourceSummary: `${scan.isHistorical ? "Historical" : "Latest"} Security Scan · ${finding.category}`,
+          observedStatus: finding.httpStatus,
+          outcomeSummary: `${finding.severity} / ${finding.confidence} · ${finding.evidenceCode}`,
+        },
+        targetStillValid: () => {
+          if (this.workspaceScopeId !== scopeSnapshot) return false;
+          if (new URL(this.state.baseUrl).origin !== originSnapshot) return false;
+          const liveScan = this.state.latestSecurityScan;
+          if (liveScan && liveScan.scanId === scanIdSnapshot) {
+            return liveScan.findings.some((f) => f.findingId === finding.findingId);
+          }
+          return (
+            this.state.securityScanHistory?.some((s) => s.scanId === scanIdSnapshot) ??
+            false
+          );
+        },
+      };
+    }
+
+    if (payload.targetKind === "manual-response") {
+      const entry = this.manualAnalysisSnapshots.get(payload.targetId);
+      if (!entry || entry.workspaceScope !== this.workspaceScopeId) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message:
+            "Manual response snapshot is missing, expired, or belongs to a different workspace.",
+        };
+      }
+      const endpoint = entry.endpointId
+        ? this.state.endpoints.find((e) => e.id === entry.endpointId)
+        : undefined;
+      return {
+        ok: true,
+        input: { kind: "manual-response", snapshot: entry.snapshot, endpoint },
+        targetView: {
+          targetKind: "manual-response",
+          targetId: entry.snapshot.snapshotId,
+          method: entry.snapshot.method,
+          localPathTemplate: entry.snapshot.pathTemplate,
+          sourceSummary: "Manual Request Snapshot (metadata-only)",
+          observedStatus: entry.snapshot.status >= 100 ? entry.snapshot.status : null,
+          outcomeSummary: entry.snapshot.transportErrorCode
+            ? `Transport Error: ${entry.snapshot.transportErrorCode}`
+            : `HTTP ${entry.snapshot.status}`,
+        },
+        targetStillValid: () =>
+          this.workspaceScopeId === scopeSnapshot &&
+          new URL(this.state.baseUrl).origin === originSnapshot &&
+          this.manualAnalysisSnapshots.has(entry.snapshot.snapshotId),
+      };
+    }
+
+    return {
+      ok: false,
+      code: "AI_INVALID_CONTEXT",
+      message: "Unsupported AI analysis target kind.",
+    };
+  }
+
+  private async handlePrepareAiAnalysis(
+    payload: {
+      targetKind: AiAnalysisTargetKind;
+      targetId: string;
+      runId?: string;
+      scanId?: string;
+      forceRefresh?: boolean;
+    },
+    hooks?: { openDashboardPanel?: () => void }
+  ): Promise<void> {
+    this.aiLastError = undefined;
+    if (!this.deps.env.isWorkspaceTrusted()) {
+      this.aiLastError = {
+        code: "AI_ACCESS_DENIED",
+        message: "AI analysis preparation requires a trusted workspace.",
+      };
+      this.state = { ...this.state, activeSection: "ai-analysis" };
+      hooks?.openDashboardPanel?.();
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const resolved = await this.resolveHostDiagnosticTarget(payload);
+    if (!resolved.ok) {
+      this.aiLastError = { code: resolved.code, message: resolved.message };
+      this.state = { ...this.state, activeSection: "ai-analysis" };
+      hooks?.openDashboardPanel?.();
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const prep = await this.aiAnalyzer.prepareAnalysis({
+      workspaceScope: this.workspaceScopeId,
+      input: resolved.input,
+    });
+    if (!prep.ok) {
+      this.aiLastError = { code: prep.error.code, message: prep.error.message };
+      this.state = { ...this.state, activeSection: "ai-analysis" };
+      hooks?.openDashboardPanel?.();
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    while (this.preparedTargetViews.size >= 10) {
+      const oldest = this.preparedTargetViews.keys().next().value;
+      if (oldest === undefined) break;
+      this.preparedTargetViews.delete(oldest);
+    }
+    this.preparedTargetViews.set(prep.prepared.preparedId, {
+      targetView: resolved.targetView,
+      targetStillValid: resolved.targetStillValid,
+      forceRefresh: payload.forceRefresh,
+      runId: payload.runId,
+      scanId: payload.scanId,
+    });
+    this.aiActivePreparedId = prep.prepared.preparedId;
+
+    this.state = { ...this.state, activeSection: "ai-analysis" };
+    hooks?.openDashboardPanel?.();
+    await this.refreshAiStateProjection();
+    this.emitStateSync();
+  }
+
+  private async handleConfirmAiAnalysis(payload: {
+    preparedId: string;
+    forceRefresh?: boolean;
+  }): Promise<void> {
+    if (!this.deps.env.isWorkspaceTrusted()) {
+      this.aiLastError = {
+        code: "AI_ACCESS_DENIED",
+        message: "External AI requests are blocked in Restricted Mode.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    if (
+      this.aiConsentInFlight !== null ||
+      this.aiAnalyzer.isAnalysisActive() ||
+      this.aiActiveModelOp !== null
+    ) {
+      this.aiLastError = {
+        code: "AI_CONCURRENT_BLOCKED",
+        message:
+          "Another AI confirmation, model operation, or failure analysis job is already running.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    const prepared = this.aiAnalyzer.getPreparedSnapshot(payload.preparedId);
+    const targetMeta = this.preparedTargetViews.get(payload.preparedId);
+    if (!prepared || !targetMeta) {
+      this.aiActivePreparedId = undefined;
+      this.aiLastError = {
+        code: "AI_STALE_TARGET",
+        message: "Prepared AI context is missing or expired. Re-select the failure and try again.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    if (!targetMeta.targetStillValid()) {
+      this.aiAnalyzer.discardPreparedSnapshot(payload.preparedId);
+      this.preparedTargetViews.delete(payload.preparedId);
+      this.aiActivePreparedId = undefined;
+      this.aiLastError = {
+        code: "AI_STALE_TARGET",
+        message: "The target test result or finding is no longer valid in the active workspace.",
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+
+    // Acquire host-owned exclusive consent guard synchronously before any await
+    const opToken = ++this.aiConsentOpSequence;
+    const expected = {
+      preparedId: prepared.preparedId,
+      workspaceScope: prepared.workspaceScope,
+      targetKind: prepared.target.targetKind,
+      targetId: prepared.target.targetId,
+      originSnapshot: new URL(this.state.baseUrl).origin,
+      provider: prepared.provider,
+      model: prepared.model,
+      credentialRevision: prepared.credentialRevision,
+      digestFingerprint: prepared.promptPackage.digestFingerprint,
+      promptSchemaVersion: prepared.promptPackage.promptSchemaVersion,
+    };
+    this.aiConsentInFlight = {
+      opToken,
+      preparedId: prepared.preparedId,
+      targetKind: prepared.target.targetKind,
+      invalidated: false,
+    };
+    this.aiLastError = undefined;
+
+    const cleanupPreparedAndEmit = async (
+      error?: { code: AiErrorCode | string; message: string }
+    ): Promise<void> => {
+      if (this.aiConsentInFlight?.opToken === opToken) {
+        this.aiConsentInFlight = null;
+      }
+      if (this.disposed) {
+        return;
+      }
+      if (error) {
+        this.aiLastError = error;
+      }
+      this.aiAnalyzer.discardPreparedSnapshot(payload.preparedId);
+      this.preparedTargetViews.delete(payload.preparedId);
+      if (this.aiActivePreparedId === payload.preparedId) {
+        this.aiActivePreparedId = undefined;
+      }
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+    };
+
+    const validateInvariants = (
+      status: AiProviderStatus
+    ): { ok: true; preparedCurrent: NonNullable<ReturnType<AiFailureAnalyzer["getPreparedSnapshot"]>> } | { ok: false; code: AiErrorCode; message: string } => {
+      if (this.disposed || !this.deps.env.isWorkspaceTrusted()) {
+        return {
+          ok: false,
+          code: "AI_ACCESS_DENIED",
+          message: "Workspace trust was revoked before dispatch.",
+        };
+      }
+      if (
+        !this.aiConsentInFlight ||
+        this.aiConsentInFlight.opToken !== opToken ||
+        this.aiConsentInFlight.invalidated
+      ) {
+        return {
+          ok: false,
+          code: "AI_CONSENT_INVALID",
+          message:
+            this.aiConsentInFlight?.invalidatedReason ||
+            "AI confirmation was cancelled or invalidated while waiting for approval.",
+        };
+      }
+      if (this.aiAnalyzer.isAnalysisActive() || this.aiActiveModelOp !== null) {
+        return {
+          ok: false,
+          code: "AI_CONCURRENT_BLOCKED",
+          message: "Another AI analysis or model operation became active during confirmation.",
+        };
+      }
+      const preparedCurrent = this.aiAnalyzer.getPreparedSnapshot(payload.preparedId);
+      if (!preparedCurrent) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: "Prepared AI context expired or was discarded during confirmation.",
+        };
+      }
+      if (
+        preparedCurrent.preparedId !== expected.preparedId ||
+        preparedCurrent.workspaceScope !== this.workspaceScopeId ||
+        preparedCurrent.workspaceScope !== expected.workspaceScope
+      ) {
+        return {
+          ok: false,
+          code: "AI_CONSENT_INVALID",
+          message: "Workspace scope or prepared context changed during confirmation.",
+        };
+      }
+      if (
+        preparedCurrent.target.targetKind !== expected.targetKind ||
+        preparedCurrent.target.targetId !== expected.targetId ||
+        !targetMeta.targetStillValid() ||
+        new URL(this.state.baseUrl).origin !== expected.originSnapshot
+      ) {
+        return {
+          ok: false,
+          code: "AI_STALE_TARGET",
+          message: "Analysis target or target origin changed during confirmation.",
+        };
+      }
+      if (
+        preparedCurrent.provider !== "gemini" ||
+        preparedCurrent.provider !== expected.provider ||
+        preparedCurrent.promptPackage.digestFingerprint !== expected.digestFingerprint ||
+        preparedCurrent.promptPackage.promptSchemaVersion !== expected.promptSchemaVersion
+      ) {
+        return {
+          ok: false,
+          code: "AI_CONSENT_INVALID",
+          message: "Prepared diagnostic digest or prompt schema changed during confirmation.",
+        };
+      }
+      if (!status.hasApiKey) {
+        return {
+          ok: false,
+          code: "AI_KEY_MISSING",
+          message: "Configure a Google Gemini API key before sending diagnostic context.",
+        };
+      }
+      if (status.modelStatus !== "verified") {
+        return {
+          ok: false,
+          code: "AI_MODEL_UNSUPPORTED",
+          message:
+            "Production AI analysis requires an explicitly verified Gemini model. Click Verify Model first.",
+        };
+      }
+      if (
+        status.selectedModel !== expected.model ||
+        preparedCurrent.model !== expected.model ||
+        status.credentialRevision !== expected.credentialRevision ||
+        preparedCurrent.credentialRevision !== expected.credentialRevision
+      ) {
+        return {
+          ok: false,
+          code: "AI_CONSENT_INVALID",
+          message: "Gemini credentials or selected model changed during confirmation.",
+        };
+      }
+      return { ok: true, preparedCurrent };
+    };
+
+    try {
+      const statusBefore = await this.aiCredentialService.getProviderStatus("gemini");
+      if (!this.aiConsentInFlight || this.aiConsentInFlight.opToken !== opToken) {
+        return;
+      }
+      if (!statusBefore.hasApiKey) {
+        await cleanupPreparedAndEmit({
+          code: "AI_KEY_MISSING",
+          message: "Configure a Google Gemini API key before sending diagnostic context.",
+        });
+        return;
+      }
+      if (statusBefore.modelStatus !== "verified") {
+        await cleanupPreparedAndEmit({
+          code: "AI_MODEL_UNSUPPORTED",
+          message:
+            "Production AI analysis requires an explicitly verified Gemini model. Click Verify Model first.",
+        });
+        return;
+      }
+      const preModalCheck = validateInvariants(statusBefore);
+      if (!preModalCheck.ok) {
+        await cleanupPreparedAndEmit({
+          code: preModalCheck.code,
+          message: preModalCheck.message,
+        });
+        return;
+      }
+
+      const confirmed = await this.deps.env.confirmModal({
+        message: `Send sanitized diagnostic context to Google Gemini (${statusBefore.selectedModel})?`,
+        detail: [
+          `Target: ${targetMeta.targetView.method} ${targetMeta.targetView.localPathTemplate} (${targetMeta.targetView.targetKind})`,
+          `External destination: https://${GEMINI_API_HOSTNAME} (Google Gemini)`,
+          `Digest fingerprint: ${prepared.promptPackage.digestFingerprint.slice(0, 16)}...`,
+          "Excluded: raw request/response bodies, headers, cookies, API keys, and static route names.",
+          "Notice: Sending this request may consume Google Gemini API quota and is governed by your Gemini API provider terms.",
+        ].join("\n"),
+        confirmLabel: "Send to Google Gemini",
+      });
+
+      if (!confirmed) {
+        await cleanupPreparedAndEmit();
+        return;
+      }
+
+      if (this.disposed || !this.deps.env.isWorkspaceTrusted()) {
+        await cleanupPreparedAndEmit({
+          code: "AI_ACCESS_DENIED",
+          message: "Workspace trust was revoked before dispatch.",
+        });
+        return;
+      }
+
+      const statusAfter = await this.aiCredentialService.getProviderStatus("gemini");
+      const postConfirmCheck = validateInvariants(statusAfter);
+      if (!postConfirmCheck.ok) {
+        await cleanupPreparedAndEmit({
+          code: postConfirmCheck.code,
+          message: postConfirmCheck.message,
+        });
+        return;
+      }
+
+      const issued = this.aiConsentAuthority.issueApproval(postConfirmCheck.preparedCurrent);
+      if (!issued.ok) {
+        await cleanupPreparedAndEmit({
+          code: issued.error.code,
+          message: issued.error.message,
+        });
+        return;
+      }
+
+      const forceRefresh = Boolean(payload.forceRefresh ?? targetMeta.forceRefresh);
+      const localTargetLabel = `${targetMeta.targetView.method} ${targetMeta.targetView.localPathTemplate}`;
+      const startHistoryEpoch = this.aiHistoryEpoch;
+      this.aiActiveTargetKind = postConfirmCheck.preparedCurrent.target.targetKind;
+      this.aiActiveTargetInvalidated = false;
+
+      const execRes = await this.aiAnalyzer.executeAnalysis({
+        preparedId: payload.preparedId,
+        approval: issued.approval,
+        forceRefresh,
+        currentTargetStillValid: targetMeta.targetStillValid,
+        onProgress: (ev) => {
+          if (
+            this.disposed ||
+            this.aiHistoryEpoch !== startHistoryEpoch ||
+            this.aiActiveTargetInvalidated
+          ) {
+            return;
+          }
+          this.aiActiveJob = {
+            jobId: ev.jobId,
+            stage: ev.stage,
+            message: ev.message,
+            attempt: ev.attempt,
+            maxAttempts: ev.maxAttempts,
+          };
+          this.emit({ type: "aiProgressUpdated", payload: { job: { ...this.aiActiveJob } } });
+        },
+      });
+
+      this.aiActiveJob = undefined;
+
+      if (this.disposed) {
+        return;
+      }
+
+      if (this.aiHistoryEpoch !== startHistoryEpoch) {
+        // AI session/cache was explicitly cleared while this request was in flight;
+        // ensure late responses neither enter session history nor remain in cache.
+        this.aiCache.clear();
+        this.aiLastError = undefined;
+      } else if (this.aiActiveTargetInvalidated) {
+        this.aiLastError = {
+          code: "AI_CANCELLED",
+          message: "Active AI analysis was invalidated or cancelled.",
+        };
+      } else if (!execRes.ok) {
+        this.aiLastError = { code: execRes.error.code, message: execRes.error.message };
+      } else {
+        this.aiLastError = undefined;
+        const publicView = this.toPublicAiResultView(execRes.result, localTargetLabel, {
+          runId: targetMeta.runId,
+          scanId: targetMeta.scanId,
+        });
+        this.pushAiSessionHistory(publicView);
+      }
+    } finally {
+      this.aiActiveTargetKind = undefined;
+      this.aiActiveTargetInvalidated = false;
+      this.aiActiveJob = undefined;
+      if (this.aiConsentInFlight?.opToken === opToken) {
+        this.aiConsentInFlight = null;
+      }
+      this.aiAnalyzer.discardPreparedSnapshot(payload.preparedId);
+      this.preparedTargetViews.delete(payload.preparedId);
+      if (this.aiActivePreparedId === payload.preparedId) {
+        this.aiActivePreparedId = undefined;
+      }
+      if (!this.disposed) {
+        await this.refreshAiStateProjection();
+        this.emitStateSync();
+      }
+    }
+  }
+
+  private async handleDeclineAiAnalysis(preparedId: string): Promise<void> {
+    if (this.aiConsentInFlight?.preparedId === preparedId) {
+      this.aiConsentInFlight.invalidated = true;
+      this.aiConsentInFlight.invalidatedReason =
+        "Prepared AI context was declined while confirmation was pending.";
+    }
+    this.aiAnalyzer.discardPreparedSnapshot(preparedId);
+    this.preparedTargetViews.delete(preparedId);
+    if (this.aiActivePreparedId === preparedId) {
+      this.aiActivePreparedId = undefined;
+    }
+    this.aiLastError = undefined;
+    await this.refreshAiStateProjection();
+    this.emitStateSync();
+  }
+
+  private handleCancelAiAnalysis(): void {
+    if (this.aiConsentInFlight) {
+      this.aiConsentInFlight.invalidated = true;
+      this.aiConsentInFlight.invalidatedReason = "AI analysis was cancelled by user.";
+    }
+    const cancelled = this.aiAnalyzer.cancelActiveAnalysis();
+    if (cancelled && this.aiActiveJob) {
+      this.aiActiveJob = {
+        ...this.aiActiveJob,
+        stage: "cancelled",
+        message: "Cancelling active AI analysis...",
+      };
+      this.emit({ type: "aiProgressUpdated", payload: { job: { ...this.aiActiveJob } } });
+      void this.refreshAiStateProjection().then(() => this.emitStateSync());
+    }
+  }
+
+  private async handleClearAiCache(): Promise<void> {
+    if (
+      this.aiSessionHistory.length === 0 &&
+      this.aiCache.getStats().entryCount === 0 &&
+      !this.aiAnalyzer.isAnalysisActive()
+    ) {
+      return;
+    }
+    const confirmed = await this.deps.env.confirmModal({
+      message: "Clear ephemeral AI analysis cache and session history?",
+      detail:
+        "Clears in-memory advisory results for this session. Local API test results and security scans remain untouched.",
+      confirmLabel: "Clear AI Session History",
+    });
+    if (!confirmed) {
+      return;
+    }
+    this.aiHistoryEpoch += 1;
+    this.aiCache.clear();
+    this.aiSessionHistory = [];
+    this.aiSelectedSessionAnalysisId = undefined;
+    await this.refreshAiStateProjection();
+    this.emitStateSync();
+  }
+
+  private async handleSelectAiSessionResult(analysisId: string): Promise<void> {
+    const found = this.aiSessionHistory.find((item) => item.analysisId === analysisId);
+    if (!found) {
+      this.aiLastError = {
+        code: "AI_STALE_TARGET",
+        message: `Session AI result "${analysisId}" was not found.`,
+      };
+      await this.refreshAiStateProjection();
+      this.emitStateSync();
+      return;
+    }
+    this.aiSelectedSessionAnalysisId = found.analysisId;
+    this.aiLastError = undefined;
+    await this.refreshAiStateProjection();
     this.emitStateSync();
   }
 }

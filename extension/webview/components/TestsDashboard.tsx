@@ -688,6 +688,29 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
                         ) : (
                           <span className="reqly-pill badge-neutral">not executed</span>
                         )}
+                        {res &&
+                          latestRun &&
+                          (res.status === "failed" ||
+                            res.status === "error" ||
+                            res.status === "inconclusive") && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              disabled={!state.workspaceTrusted}
+                              onClick={() =>
+                                postToHost({
+                                  type: "prepareAiAnalysis",
+                                  payload: {
+                                    targetKind: "failed-test",
+                                    targetId: res.testCaseId,
+                                    runId: latestRun.runId,
+                                  },
+                                })
+                              }
+                            >
+                              Analyze Failure
+                            </button>
+                          )}
                         <button
                           type="button"
                           className="btn-secondary btn-xs"

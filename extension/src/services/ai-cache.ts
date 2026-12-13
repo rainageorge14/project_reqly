@@ -252,6 +252,18 @@ export class AiAnalysisCache {
     return removed;
   }
 
+  public invalidateByTargetKind(targetKind: AiAnalysisTargetKind): number {
+    let removed = 0;
+    for (const [key, entry] of this.entries.entries()) {
+      if (entry.meta.targetKind === targetKind) {
+        this.entries.delete(key);
+        this.totalBytes = Math.max(0, this.totalBytes - entry.sizeBytes);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   public clear(): void {
     this.entries.clear();
     this.totalBytes = 0;

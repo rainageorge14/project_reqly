@@ -36,7 +36,9 @@ export const MAX_AI_ANALYSIS_DEADLINE_MS = 45_000;
 export const MAX_AI_GENERATION_ATTEMPTS = 2;
 export const DEFAULT_RETRY_BASE_MS = 600;
 export const DEFAULT_RETRY_MAX_MS = 3_000;
-const MAX_PREPARED_SNAPSHOTS = 20;
+export const MAX_PREPARED_SNAPSHOTS = 10;
+export const MAX_PREPARED_SNAPSHOT_TTL_MS = 15 * 60 * 1000;
+export const MAX_OUTSTANDING_APPROVALS = 10;
 
 export interface AiAnalyzerLogger {
   info: (message: string) => void;
@@ -72,6 +74,8 @@ interface ConsentApprovalRecord {
 interface PreparedSnapshotRecord {
   prepared: AiPreparedAnalysis;
   sealedPromptPackage: GroundedAiPromptPackage;
+  createdAtMs: number;
+  expiresAtMs: number;
 }
 
 function deepCloneFreeze<T>(value: T): T {
@@ -173,8 +177,24 @@ function isEligibleTransientRetryError(error: AiProviderError): boolean {
     return false;
   }
   // Never auto-retry HTTP 429 (AI_RATE_LIMITED), timeout (AI_TIMEOUT), quota exhaustion,
-  // credential errors, unsupported model, malformed responses, or cancellation.
-  return error.code === "AI_PROVIDER_UNAVAILABLE" || error.code === "AI_NETWORK_ERROR";
+  // credential errors, unsupported model, malformed responses, redirects, or permanent TLS/destination failures.
+  if (error.code === "AI_PROVIDER_UNAVAILABLE") {
+    return (
+      typeof error.httpStatus === "number" &&
+      error.httpStatus >= 500 &&
+      error.httpStatus <= 599
+    );
+  }
+  if (error.code === "AI_NETWORK_ERROR") {
+    if (error.httpStatus !== undefined) {
+      return false;
+    }
+    if (/\b(tls|certificate|hostname mismatch|redirect|destination|untrusted)\b/i.test(error.message)) {
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -185,6 +205,8 @@ function isEligibleTransientRetryError(error: AiProviderError): boolean {
 export class AiConsentAuthority {
   private readonly hmacSecret = randomBytes(32);
   private readonly issuedRecords = new Map<string, ConsentApprovalRecord>();
+
+  constructor(private readonly nowFn?: () => number) {}
 
   private signRecord(
     approvalId: string,
@@ -208,6 +230,28 @@ export class AiConsentAuthority {
     return createHmac("sha256", this.hmacSecret).update(canonical).digest("hex");
   }
 
+  private pruneExpired(nowMs: number = this.nowFn ? this.nowFn() : Date.now()): void {
+    for (const [id, rec] of this.issuedRecords.entries()) {
+      const expiresMs = Date.parse(rec.binding.expiresAt);
+      if (rec.finalized || !Number.isFinite(expiresMs) || nowMs >= expiresMs) {
+        this.issuedRecords.delete(id);
+      }
+    }
+  }
+
+  public getActiveRecordCount(nowMs: number = Date.now()): number {
+    this.pruneExpired(nowMs);
+    return this.issuedRecords.size;
+  }
+
+  public declineOrInvalidatePrepared(preparedId: string): void {
+    for (const [id, rec] of this.issuedRecords.entries()) {
+      if (rec.preparedId === preparedId) {
+        this.issuedRecords.delete(id);
+      }
+    }
+  }
+
   public issueApproval(
     prepared: AiPreparedAnalysis,
     options?: { nowMs?: number; ttlMs?: number }
@@ -219,6 +263,9 @@ export class AiConsentAuthority {
       };
     }
 
+    const nowMs = options?.nowMs ?? (this.nowFn ? this.nowFn() : Date.now());
+    this.pruneExpired(nowMs);
+
     const bindingRes = createConsentApprovalBinding({
       promptPackage: prepared.promptPackage,
       provider: prepared.provider,
@@ -226,7 +273,7 @@ export class AiConsentAuthority {
       credentialRevision: prepared.credentialRevision,
       target: prepared.target,
       workspaceScope: prepared.workspaceScope,
-      nowMs: options?.nowMs,
+      nowMs,
       ttlMs: options?.ttlMs,
     });
     if (!bindingRes.ok) {
@@ -239,9 +286,10 @@ export class AiConsentAuthority {
     const approvalId = randomUUID();
     const seal = this.signRecord(approvalId, prepared.preparedId, bindingRes.binding);
 
-    if (this.issuedRecords.size >= 100) {
+    while (this.issuedRecords.size >= MAX_OUTSTANDING_APPROVALS) {
       const oldestKey = this.issuedRecords.keys().next().value;
-      if (oldestKey !== undefined) this.issuedRecords.delete(oldestKey);
+      if (oldestKey === undefined) break;
+      this.issuedRecords.delete(oldestKey);
     }
 
     this.issuedRecords.set(approvalId, {
@@ -296,6 +344,7 @@ export class AiConsentAuthority {
       };
     }
 
+    this.pruneExpired(current.nowMs);
     const record = this.issuedRecords.get(candidate.approvalId);
     if (!record) {
       return {
@@ -378,6 +427,8 @@ export class AiConsentAuthority {
     const record = this.issuedRecords.get(approvalId);
     if (record && record.claimedByJobId === jobId) {
       record.finalized = true;
+      // Delete consumed approval immediately so bounded capacity stays clean and replay is impossible
+      this.issuedRecords.delete(approvalId);
     }
   }
 
@@ -453,6 +504,35 @@ export class AiFailureAnalyzer {
     });
   }
 
+  private prunePreparedSnapshots(nowMs: number = this.now()): void {
+    for (const [id, rec] of this.preparedSnapshots.entries()) {
+      if (nowMs >= rec.expiresAtMs) {
+        this.preparedSnapshots.delete(id);
+        this.deps.consentAuthority.declineOrInvalidatePrepared(id);
+      }
+    }
+  }
+
+  public getPreparedSnapshot(preparedId: string): AiPreparedAnalysis | undefined {
+    this.prunePreparedSnapshots(this.now());
+    return this.preparedSnapshots.get(preparedId)?.prepared;
+  }
+
+  public getPreparedSnapshotCount(): number {
+    this.prunePreparedSnapshots(this.now());
+    return this.preparedSnapshots.size;
+  }
+
+  public discardPreparedSnapshot(preparedId: string): void {
+    this.preparedSnapshots.delete(preparedId);
+    this.deps.consentAuthority.declineOrInvalidatePrepared(preparedId);
+  }
+
+  public invalidateAllPrepared(): void {
+    this.preparedSnapshots.clear();
+    this.deps.consentAuthority.clear();
+  }
+
   /**
    * Zero-network analysis preparation. Produces exact context preview, deterministic
    * evidence catalog, and sealed host-side immutable snapshot keyed by `preparedId`.
@@ -469,6 +549,8 @@ export class AiFailureAnalyzer {
         error: makeCuratedError("AI_CANCELLED", "AI failure analyzer has been disposed."),
       };
     }
+
+    this.prunePreparedSnapshots(this.now());
 
     if (!this.isTrusted()) {
       return {
@@ -519,7 +601,10 @@ export class AiFailureAnalyzer {
 
     const status = await this.deps.credentialService.getProviderStatus("gemini");
     const preparedId = randomUUID();
-    const createdAt = new Date(this.now()).toISOString();
+    const nowMs = this.now();
+    const createdAt = new Date(nowMs).toISOString();
+    const expiresAtMs = nowMs + MAX_PREPARED_SNAPSHOT_TTL_MS;
+    const expiresAt = new Date(expiresAtMs).toISOString();
 
     const sealedPromptPackage = deepCloneFreeze(promptRes.promptPackage);
     const prepared: AiPreparedAnalysis = deepCloneFreeze({
@@ -533,15 +618,20 @@ export class AiFailureAnalyzer {
       hasApiKey: status.hasApiKey,
       promptPackage: sealedPromptPackage,
       createdAt,
+      expiresAt,
     });
 
-    if (this.preparedSnapshots.size >= MAX_PREPARED_SNAPSHOTS) {
+    while (this.preparedSnapshots.size >= MAX_PREPARED_SNAPSHOTS) {
       const oldest = this.preparedSnapshots.keys().next().value;
-      if (oldest !== undefined) this.preparedSnapshots.delete(oldest);
+      if (oldest === undefined) break;
+      this.preparedSnapshots.delete(oldest);
+      this.deps.consentAuthority.declineOrInvalidatePrepared(oldest);
     }
     this.preparedSnapshots.set(preparedId, {
       prepared,
       sealedPromptPackage,
+      createdAtMs: nowMs,
+      expiresAtMs,
     });
 
     return { ok: true, prepared };
@@ -653,6 +743,7 @@ export class AiFailureAnalyzer {
         );
       }
 
+      this.prunePreparedSnapshots(jobStartMs);
       const snapshotRecord = this.preparedSnapshots.get(request.preparedId);
       if (!snapshotRecord) {
         return failResult(

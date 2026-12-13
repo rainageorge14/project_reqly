@@ -394,6 +394,7 @@ export interface AiPreparedAnalysis {
   hasApiKey: boolean;
   promptPackage: GroundedAiPromptPackage;
   createdAt: string;
+  expiresAt?: string;
 }
 
 export interface GroundedAiPromptPackage {

@@ -5,6 +5,7 @@ import {
   RequestHistoryEntry,
 } from "../../src/types/api";
 import { DashboardSectionId, ExtensionViewState } from "../../src/types/messages";
+import { AiDashboard } from "./AiDashboard";
 import { RequestBuilder } from "./RequestBuilder";
 import { DashboardTabId, RequestTabs } from "./RequestTabs";
 import { ResponseViewer } from "./ResponseViewer";
@@ -43,6 +44,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     state.lastResponse !== undefined &&
     (state.lastResponseEndpointId === undefined ||
       state.lastResponseEndpointId === state.selectedEndpointId);
+
+  const manualAnalysisCandidate =
+    state.latestManualAnalysisCandidate &&
+    (state.latestManualAnalysisCandidate.endpointId === undefined ||
+      state.latestManualAnalysisCandidate.endpointId === state.selectedEndpointId)
+      ? state.latestManualAnalysisCandidate
+      : undefined;
 
   const handleConfigChange = (nextConfig: RequestConfiguration) => {
     postToHost({
@@ -242,6 +250,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ? ` (${state.securityScore.score}/100)`
             : ""}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === "ai-analysis"}
+          className={`subtab-btn ${
+            activeSection === "ai-analysis" ? "subtab-active" : ""
+          }`}
+          onClick={() =>
+            postToHost({
+              type: "setDashboardSection",
+              payload: { section: "ai-analysis" },
+            })
+          }
+        >
+          AI Analysis
+          {state.aiState?.activeJob &&
+          state.aiState.activeJob.stage !== "completed" &&
+          state.aiState.activeJob.stage !== "cancelled" &&
+          state.aiState.activeJob.stage !== "error"
+            ? " (Active)"
+            : ""}
+        </button>
       </nav>
 
       {activeSection === "request-builder" && (
@@ -277,6 +307,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 response={isResponseForCurrentContext ? state.lastResponse : undefined}
                 error={state.lastRequestError}
                 isSending={isSending}
+                workspaceTrusted={state.workspaceTrusted}
+                manualAnalysisCandidate={manualAnalysisCandidate}
               />
             </div>
           </div>
@@ -290,6 +322,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {activeSection === "security" && (
         <SecurityDashboard state={state} selectedEndpoint={selectedEndpoint} />
       )}
+
+      {activeSection === "ai-analysis" && <AiDashboard state={state} />}
     </div>
   );
 };

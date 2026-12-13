@@ -87,6 +87,16 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
             ? ` (${state.securityScore.score})`
             : ""}
         </button>
+        <button
+          type="button"
+          className={`btn-secondary btn-xs ${
+            state.activeSection === "ai-analysis" ? "nav-active" : ""
+          }`}
+          onClick={() => postToHost({ type: "openAiAnalysisView" })}
+          title="Open AI Failure Analysis"
+        >
+          AI
+        </button>
       </nav>
 
       <DiscoveryStatus

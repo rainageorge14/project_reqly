@@ -564,12 +564,33 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
                           <span className="method-badge">{finding.method}</span>
                           <span className="mono">{finding.endpointPath}</span>
                         </div>
-                        <span className="reqly-pill badge-neutral mono">
-                          {finding.evidenceCode}
-                          {finding.httpStatus !== null
-                            ? ` · HTTP ${finding.httpStatus}`
-                            : ""}
-                        </span>
+                        <div className="inline-actions-wrap">
+                          <span className="reqly-pill badge-neutral mono">
+                            {finding.evidenceCode}
+                            {finding.httpStatus !== null
+                              ? ` · HTTP ${finding.httpStatus}`
+                              : ""}
+                          </span>
+                          {latestScan && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-xs"
+                              disabled={!state.workspaceTrusted}
+                              onClick={() =>
+                                postToHost({
+                                  type: "prepareAiAnalysis",
+                                  payload: {
+                                    targetKind: "security-finding",
+                                    targetId: finding.findingId,
+                                    scanId: latestScan.scanId,
+                                  },
+                                })
+                              }
+                            >
+                              Explain Finding
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <p className="finding-text">{finding.explanation}</p>
                       <p className="field-hint">

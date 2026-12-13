@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { HttpResponse, RequestExecutionError } from "../../src/types/api";
+import { ManualAnalysisCandidateView } from "../../src/types/messages";
+import { postToHost } from "./vscodeBridge";
 
 const PREVIEW_CHAR_LIMIT = 150_000;
 
@@ -16,6 +18,8 @@ interface ResponseViewerProps {
   response?: HttpResponse;
   error?: RequestExecutionError;
   isSending: boolean;
+  workspaceTrusted?: boolean;
+  manualAnalysisCandidate?: ManualAnalysisCandidateView;
 }
 
 function getStatusBadgeClass(status: number): string {
@@ -29,6 +33,8 @@ export const ResponseViewer: React.FC<ResponseViewerProps> = ({
   response,
   error,
   isSending,
+  workspaceTrusted = false,
+  manualAnalysisCandidate,
 }) => {
   const [activeTab, setActiveTab] = useState<"body" | "headers">("body");
   const [viewMode, setViewMode] = useState<"pretty" | "raw">("pretty");
@@ -81,9 +87,29 @@ export const ResponseViewer: React.FC<ResponseViewerProps> = ({
         <div className="response-error-card" role="alert">
           <div className="response-error-header">
             <span className="reqly-pill badge-error">{error.code}</span>
-            {error.latencyMs !== undefined && (
-              <span className="mono text-muted">{error.latencyMs} ms</span>
-            )}
+            <div className="inline-actions-wrap">
+              {error.latencyMs !== undefined && (
+                <span className="mono text-muted">{error.latencyMs} ms</span>
+              )}
+              {manualAnalysisCandidate && !error.cancelled && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-xs"
+                  disabled={!workspaceTrusted}
+                  onClick={() =>
+                    postToHost({
+                      type: "prepareAiAnalysis",
+                      payload: {
+                        targetKind: "manual-response",
+                        targetId: manualAnalysisCandidate.snapshotId,
+                      },
+                    })
+                  }
+                >
+                  Analyze Response
+                </button>
+              )}
+            </div>
           </div>
           <p className="response-error-message">{error.message}</p>
         </div>
@@ -150,6 +176,24 @@ export const ResponseViewer: React.FC<ResponseViewerProps> = ({
               onClick={() => void handleCopy()}
             >
               {copied ? "Copied" : "Copy Body"}
+            </button>
+          )}
+          {response.status >= 400 && manualAnalysisCandidate && (
+            <button
+              type="button"
+              className="btn-secondary btn-xs"
+              disabled={!workspaceTrusted}
+              onClick={() =>
+                postToHost({
+                  type: "prepareAiAnalysis",
+                  payload: {
+                    targetKind: "manual-response",
+                    targetId: manualAnalysisCandidate.snapshotId,
+                  },
+                })
+              }
+            >
+              Analyze Response
             </button>
           )}
         </div>
