@@ -1,4 +1,5 @@
 import * as esbuild from "esbuild";
+import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const production = process.argv.includes("--production");
 const watch = process.argv.includes("--watch");
 const extensionRoot = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.join(extensionRoot, "dist");
 const requireFromExtension = createRequire(path.join(extensionRoot, "package.json"));
 
 /**
@@ -13,11 +15,11 @@ const requireFromExtension = createRequire(path.join(extensionRoot, "package.jso
  * strictly from `extension/node_modules`, never from the root web app's `node_modules`.
  * @returns {esbuild.Plugin}
  */
-function extensionDependencyResolutionPlugin() {
+function extensionDependencyResolutionPlugin(modulesPattern = /^(yaml|typescript)(\/.*)?$/) {
   return {
     name: "extension-dependency-resolution",
     setup(build) {
-      build.onResolve({ filter: /^(yaml|typescript)(\/.*)?$/ }, (args) => ({
+      build.onResolve({ filter: modulesPattern }, (args) => ({
         path: requireFromExtension.resolve(args.path),
       }));
     },
@@ -56,11 +58,31 @@ const extensionConfig = {
   format: "cjs",
   platform: "node",
   target: "node20",
-  external: ["vscode", "source-map-support"],
+  external: ["vscode", "source-map-support", "./ts-compiler.cjs", "typescript"],
   sourcemap: !production,
   minify: production,
   logLevel: "info",
-  plugins: [extensionDependencyResolutionPlugin(), buildStatusPlugin("extension")],
+  plugins: [extensionDependencyResolutionPlugin(/^yaml(\/.*)?$/), buildStatusPlugin("extension")],
+};
+
+/**
+ * Dedicated CommonJS chunk bundling TypeScript solely for deferred Next.js AST discovery,
+ * avoiding eager ~3.7 MB parse/init cost during extension activation.
+ * @type {esbuild.BuildOptions}
+ */
+const tsCompilerConfig = {
+  entryPoints: ["src/services/ts-compiler.ts"],
+  outfile: "dist/ts-compiler.cjs",
+  bundle: true,
+  metafile: true,
+  format: "cjs",
+  platform: "node",
+  target: "node20",
+  external: ["source-map-support"],
+  sourcemap: !production,
+  minify: production,
+  logLevel: "info",
+  plugins: [extensionDependencyResolutionPlugin(/^typescript(\/.*)?$/), buildStatusPlugin("ts-compiler")],
 };
 
 /** @type {esbuild.BuildOptions} */
@@ -84,6 +106,25 @@ const webviewConfig = {
   plugins: [buildStatusPlugin("webview")],
 };
 
+/**
+ * Safely clears stale generated artifacts (e.g. dev `.map` files) inside
+ * `extension/dist` before a non-watch production build.
+ * @param {string} targetDir
+ */
+export function cleanDistDirectorySafe(targetDir = distDir) {
+  const resolved = path.resolve(targetDir);
+  if (
+    path.basename(resolved) !== "dist" ||
+    path.dirname(resolved) !== path.resolve(extensionRoot)
+  ) {
+    throw new Error(`Refusing to clean unexpected directory: ${resolved}`);
+  }
+  if (fs.existsSync(resolved)) {
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+  fs.mkdirSync(resolved, { recursive: true });
+}
+
 function assertNoRootNodeModulesLeak(metafile, bundleName) {
   if (!metafile?.inputs) return;
   const extNodeModules = path.resolve(extensionRoot, "node_modules");
@@ -103,24 +144,36 @@ function assertNoRootNodeModulesLeak(metafile, bundleName) {
 }
 
 async function main() {
+  if (production && !watch) {
+    cleanDistDirectorySafe(distDir);
+  }
+
   if (watch) {
-    const [extCtx, webCtx] = await Promise.all([
+    const [extCtx, tsCtx, webCtx] = await Promise.all([
       esbuild.context(extensionConfig),
+      esbuild.context(tsCompilerConfig),
       esbuild.context(webviewConfig),
     ]);
-    await Promise.all([extCtx.watch(), webCtx.watch()]);
-    console.log("[esbuild] watching extension and webview...");
+    await Promise.all([extCtx.watch(), tsCtx.watch(), webCtx.watch()]);
+    console.log("[esbuild] watching extension, ts-compiler, and webview...");
   } else {
-    const [extResult, webResult] = await Promise.all([
+    const [extResult, tsResult, webResult] = await Promise.all([
       esbuild.build(extensionConfig),
+      esbuild.build(tsCompilerConfig),
       esbuild.build(webviewConfig),
     ]);
     assertNoRootNodeModulesLeak(extResult.metafile, "extension");
+    assertNoRootNodeModulesLeak(tsResult.metafile, "ts-compiler");
     assertNoRootNodeModulesLeak(webResult.metafile, "webview");
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

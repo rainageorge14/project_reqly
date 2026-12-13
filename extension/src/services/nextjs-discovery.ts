@@ -1,5 +1,6 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
-import * as ts from "typescript";
+import type * as ts from "typescript";
 import {
   DiscoveredEndpoint,
   DiscoveryDiagnostic,
@@ -14,6 +15,39 @@ import { buildDeterministicEndpointId } from "./endpoint-id";
 export const NEXTJS_MAX_ROUTE_FILE_BYTES = 512 * 1024; // 512 KB
 
 const HTTP_METHOD_SET: ReadonlySet<string> = new Set(HTTP_METHODS);
+
+let cachedTypeScriptCompiler: typeof ts | null = null;
+
+/**
+ * Lazily loads and caches the TypeScript compiler on first Next.js AST parse.
+ * Resolves the dedicated `dist/ts-compiler.cjs` chunk in production/compiled builds
+ * (without needing runtime `node_modules`) and falls back to `typescript` inside unit tests.
+ */
+export function loadTypeScriptCompiler(): typeof ts {
+  if (cachedTypeScriptCompiler) {
+    return cachedTypeScriptCompiler;
+  }
+
+  const chunkPath = path.join(__dirname, "ts-compiler.cjs");
+  if (fs.existsSync(chunkPath)) {
+    const chunkMod = require(chunkPath) as {
+      getTypeScriptCompiler?: () => typeof ts;
+    };
+    if (typeof chunkMod.getTypeScriptCompiler === "function") {
+      cachedTypeScriptCompiler = chunkMod.getTypeScriptCompiler();
+      return cachedTypeScriptCompiler;
+    }
+  }
+
+  // Fallback for unbundled test environments where dist/ts-compiler.cjs is absent
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  cachedTypeScriptCompiler = require("typescript") as typeof ts;
+  return cachedTypeScriptCompiler;
+}
+
+export function isTypeScriptCompilerLoaded(): boolean {
+  return cachedTypeScriptCompiler !== null;
+}
 
 export type RouteClassification =
   | {
@@ -289,15 +323,20 @@ function getLineNumber(sourceFile: ts.SourceFile, node: ts.Node): number {
   return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
 }
 
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  if (!ts.canHaveModifiers(node)) {
+function hasModifier(
+  tsCompiler: typeof ts,
+  node: ts.Node,
+  kind: ts.SyntaxKind
+): boolean {
+  if (!tsCompiler.canHaveModifiers(node)) {
     return false;
   }
-  const modifiers = ts.getModifiers(node);
+  const modifiers = tsCompiler.getModifiers(node);
   return Boolean(modifiers?.some((m) => m.kind === kind));
 }
 
 function collectObjectBindingExports(
+  tsCompiler: typeof ts,
   pattern: ts.ObjectBindingPattern,
   sourceFile: ts.SourceFile,
   sourceFilePath: string,
@@ -318,7 +357,10 @@ function collectObjectBindingExports(
       continue;
     }
 
-    if (element.propertyName && ts.isComputedPropertyName(element.propertyName)) {
+    if (
+      element.propertyName &&
+      tsCompiler.isComputedPropertyName(element.propertyName)
+    ) {
       diagnostics.push({
         severity: "warning",
         code: "AMBIGUOUS_EXPORTS",
@@ -330,20 +372,21 @@ function collectObjectBindingExports(
       continue;
     }
 
-    if (ts.isIdentifier(element.name)) {
+    if (tsCompiler.isIdentifier(element.name)) {
       const exportedName = element.name.text;
       if (HTTP_METHOD_SET.has(exportedName)) {
         addMethod(exportedName as HttpMethod, line);
       }
-    } else if (ts.isObjectBindingPattern(element.name)) {
+    } else if (tsCompiler.isObjectBindingPattern(element.name)) {
       collectObjectBindingExports(
+        tsCompiler,
         element.name,
         sourceFile,
         sourceFilePath,
         addMethod,
         diagnostics
       );
-    } else if (ts.isArrayBindingPattern(element.name)) {
+    } else if (tsCompiler.isArrayBindingPattern(element.name)) {
       diagnostics.push({
         severity: "warning",
         code: "AMBIGUOUS_EXPORTS",
@@ -356,24 +399,28 @@ function collectObjectBindingExports(
   }
 }
 
-function isCommonJsExportTarget(expr: ts.Expression): boolean {
-  if (ts.isIdentifier(expr)) {
+function isCommonJsExportTarget(
+  tsCompiler: typeof ts,
+  expr: ts.Expression
+): boolean {
+  if (tsCompiler.isIdentifier(expr)) {
     return expr.text === "exports";
   }
-  if (ts.isPropertyAccessExpression(expr)) {
+  if (tsCompiler.isPropertyAccessExpression(expr)) {
     return (
-      ts.isIdentifier(expr.expression) &&
-      expr.expression.text === "module" &&
-      expr.name.text === "exports"
-    ) || (
-      ts.isIdentifier(expr.expression) && expr.expression.text === "exports"
+      (tsCompiler.isIdentifier(expr.expression) &&
+        expr.expression.text === "module" &&
+        expr.name.text === "exports") ||
+      (tsCompiler.isIdentifier(expr.expression) &&
+        expr.expression.text === "exports")
     );
   }
-  if (ts.isElementAccessExpression(expr)) {
+  if (tsCompiler.isElementAccessExpression(expr)) {
     return (
-      (ts.isIdentifier(expr.expression) && expr.expression.text === "exports") ||
-      (ts.isPropertyAccessExpression(expr.expression) &&
-        ts.isIdentifier(expr.expression.expression) &&
+      (tsCompiler.isIdentifier(expr.expression) &&
+        expr.expression.text === "exports") ||
+      (tsCompiler.isPropertyAccessExpression(expr.expression) &&
+        tsCompiler.isIdentifier(expr.expression.expression) &&
         expr.expression.expression.text === "module" &&
         expr.expression.name.text === "exports")
     );
@@ -382,6 +429,7 @@ function isCommonJsExportTarget(expr: ts.Expression): boolean {
 }
 
 function detectCommonJsOrComputedExports(
+  tsCompiler: typeof ts,
   statements: readonly ts.Statement[],
   sourceFile: ts.SourceFile,
   sourceFilePath: string,
@@ -390,18 +438,18 @@ function detectCommonJsOrComputedExports(
   const visitTopLevelNode = (node: ts.Node): void => {
     // Do not walk into function/class bodies to avoid false positives on local variables
     if (
-      ts.isFunctionDeclaration(node) ||
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isClassDeclaration(node)
+      tsCompiler.isFunctionDeclaration(node) ||
+      tsCompiler.isFunctionExpression(node) ||
+      tsCompiler.isArrowFunction(node) ||
+      tsCompiler.isClassDeclaration(node)
     ) {
       return;
     }
 
     if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      isCommonJsExportTarget(node.left)
+      tsCompiler.isBinaryExpression(node) &&
+      node.operatorToken.kind === tsCompiler.SyntaxKind.EqualsToken &&
+      isCommonJsExportTarget(tsCompiler, node.left)
     ) {
       diagnostics.push({
         severity: "warning",
@@ -415,15 +463,15 @@ function detectCommonJsOrComputedExports(
     }
 
     if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
+      tsCompiler.isCallExpression(node) &&
+      tsCompiler.isPropertyAccessExpression(node.expression) &&
+      tsCompiler.isIdentifier(node.expression.expression) &&
       node.expression.expression.text === "Object" &&
       (node.expression.name.text === "assign" ||
         node.expression.name.text === "defineProperty" ||
         node.expression.name.text === "defineProperties") &&
       node.arguments.length > 0 &&
-      isCommonJsExportTarget(node.arguments[0])
+      isCommonJsExportTarget(tsCompiler, node.arguments[0])
     ) {
       diagnostics.push({
         severity: "warning",
@@ -436,7 +484,7 @@ function detectCommonJsOrComputedExports(
       return;
     }
 
-    ts.forEachChild(node, visitTopLevelNode);
+    tsCompiler.forEachChild(node, visitTopLevelNode);
   };
 
   for (const stmt of statements) {
@@ -479,12 +527,14 @@ export function parseNextJsRouteContent(input: {
     };
   }
 
+  const tsCompiler = loadTypeScriptCompiler();
   const ext = path.extname(input.sourceFile).toLowerCase();
-  const scriptKind = ext === ".js" ? ts.ScriptKind.JS : ts.ScriptKind.TS;
-  const ast = ts.createSourceFile(
+  const scriptKind =
+    ext === ".js" ? tsCompiler.ScriptKind.JS : tsCompiler.ScriptKind.TS;
+  const ast = tsCompiler.createSourceFile(
     input.sourceFile,
     input.content,
-    ts.ScriptTarget.Latest,
+    tsCompiler.ScriptTarget.Latest,
     true,
     scriptKind
   );
@@ -499,10 +549,10 @@ export function parseNextJsRouteContent(input: {
   };
 
   for (const stmt of ast.statements) {
-    if (ts.isFunctionDeclaration(stmt)) {
+    if (tsCompiler.isFunctionDeclaration(stmt)) {
       if (
-        hasModifier(stmt, ts.SyntaxKind.ExportKeyword) &&
-        hasModifier(stmt, ts.SyntaxKind.DefaultKeyword)
+        hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.ExportKeyword) &&
+        hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.DefaultKeyword)
       ) {
         diagnostics.push({
           severity: "warning",
@@ -513,8 +563,8 @@ export function parseNextJsRouteContent(input: {
             "Default export function in Next.js App Router route file does not map to a specific HTTP method.",
         });
       } else if (
-        hasModifier(stmt, ts.SyntaxKind.ExportKeyword) &&
-        !hasModifier(stmt, ts.SyntaxKind.DeclareKeyword) &&
+        hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.ExportKeyword) &&
+        !hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.DeclareKeyword) &&
         stmt.name &&
         HTTP_METHOD_SET.has(stmt.name.text)
       ) {
@@ -524,9 +574,9 @@ export function parseNextJsRouteContent(input: {
     }
 
     if (
-      ts.isClassDeclaration(stmt) &&
-      hasModifier(stmt, ts.SyntaxKind.ExportKeyword) &&
-      hasModifier(stmt, ts.SyntaxKind.DefaultKeyword)
+      tsCompiler.isClassDeclaration(stmt) &&
+      hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.ExportKeyword) &&
+      hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.DefaultKeyword)
     ) {
       diagnostics.push({
         severity: "warning",
@@ -539,26 +589,27 @@ export function parseNextJsRouteContent(input: {
       continue;
     }
 
-    if (ts.isVariableStatement(stmt)) {
+    if (tsCompiler.isVariableStatement(stmt)) {
       if (
-        hasModifier(stmt, ts.SyntaxKind.ExportKeyword) &&
-        !hasModifier(stmt, ts.SyntaxKind.DeclareKeyword)
+        hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.ExportKeyword) &&
+        !hasModifier(tsCompiler, stmt, tsCompiler.SyntaxKind.DeclareKeyword)
       ) {
         for (const decl of stmt.declarationList.declarations) {
           const line = getLineNumber(ast, decl);
-          if (ts.isIdentifier(decl.name)) {
+          if (tsCompiler.isIdentifier(decl.name)) {
             if (HTTP_METHOD_SET.has(decl.name.text)) {
               addMethod(decl.name.text as HttpMethod, line);
             }
-          } else if (ts.isObjectBindingPattern(decl.name)) {
+          } else if (tsCompiler.isObjectBindingPattern(decl.name)) {
             collectObjectBindingExports(
+              tsCompiler,
               decl.name,
               ast,
               input.sourceFile,
               addMethod,
               diagnostics
             );
-          } else if (ts.isArrayBindingPattern(decl.name)) {
+          } else if (tsCompiler.isArrayBindingPattern(decl.name)) {
             diagnostics.push({
               severity: "warning",
               code: "AMBIGUOUS_EXPORTS",
@@ -573,7 +624,7 @@ export function parseNextJsRouteContent(input: {
       continue;
     }
 
-    if (ts.isExportDeclaration(stmt)) {
+    if (tsCompiler.isExportDeclaration(stmt)) {
       if (stmt.isTypeOnly) {
         continue;
       }
@@ -589,7 +640,7 @@ export function parseNextJsRouteContent(input: {
         });
         continue;
       }
-      if (ts.isNamespaceExport(stmt.exportClause)) {
+      if (tsCompiler.isNamespaceExport(stmt.exportClause)) {
         diagnostics.push({
           severity: "warning",
           code: "AMBIGUOUS_EXPORTS",
@@ -600,7 +651,7 @@ export function parseNextJsRouteContent(input: {
         });
         continue;
       }
-      if (ts.isNamedExports(stmt.exportClause)) {
+      if (tsCompiler.isNamedExports(stmt.exportClause)) {
         for (const specifier of stmt.exportClause.elements) {
           if (specifier.isTypeOnly) {
             continue;
@@ -614,7 +665,7 @@ export function parseNextJsRouteContent(input: {
       continue;
     }
 
-    if (ts.isExportAssignment(stmt)) {
+    if (tsCompiler.isExportAssignment(stmt)) {
       diagnostics.push({
         severity: "warning",
         code: "AMBIGUOUS_EXPORTS",
@@ -628,6 +679,7 @@ export function parseNextJsRouteContent(input: {
   }
 
   detectCommonJsOrComputedExports(
+    tsCompiler,
     ast.statements,
     ast,
     input.sourceFile,

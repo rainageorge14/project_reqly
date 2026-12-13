@@ -7,7 +7,14 @@ tests/**
 esbuild.mjs
 tsconfig.json
 tsconfig.webview.json
+tsconfig.tests.json
+package-lock.json
 **/*.map
+dist/**/*.map
 **/*.ts
 !**/*.d.ts
 .gitignore
+.env
+.env.*
+*.vsix
+**/*.log
