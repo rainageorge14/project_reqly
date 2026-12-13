@@ -409,11 +409,15 @@ export const AiDashboard: React.FC<AiDashboardProps> = ({ state }) => {
           </div>
 
           <div className="notice-box">
-            <strong>Privacy & Quota Disclosure:</strong> Excluded from transmission: raw
-            request/response bodies, headers, cookies, API keys, workspace paths, and static
-            route segment words. Confirming sends only the sanitized JSON digest and evidence
-            IDs below to Google Gemini, may consume your Gemini API quota, and is processed under
-            Google Gemini&apos;s applicable terms. Always-allow is disabled.
+            <strong>Privacy &amp; Quota Disclosure:</strong> Target API credentials,
+            cookies, sensitive headers, query values, raw request/response bodies,
+            workspace paths, and static route segment names are excluded from diagnostic
+            content. Your Gemini API key is used only to authenticate requests to Google
+            Gemini through the <span className="mono">x-goog-api-key</span> HTTPS header
+            and is never included in the diagnostic prompt, webview state, logs, or AI
+            analysis history. Confirming sends the host-constructed prompt components below
+            to Google Gemini, may consume your Gemini API quota, and is governed by Google
+            Gemini&apos;s applicable terms. Always-allow is disabled.
           </div>
 
           <div className="form-field">
@@ -447,7 +451,9 @@ export const AiDashboard: React.FC<AiDashboardProps> = ({ state }) => {
             </summary>
             <p className="field-hint">
               The Gemini API request sends these two immutable host-constructed prompt fields
-              (shown verbatim below; API keys remain strictly in request headers):
+              (shown verbatim below). Your Gemini API key is transmitted strictly in the{" "}
+              <span className="mono">x-goog-api-key</span> HTTPS request header for Google
+              Gemini authentication and never enters prompts, webview state, logs, or history.
             </p>
             <div className="form-field">
               <span className="field-label">1. System Instruction</span>

@@ -1539,6 +1539,10 @@ describe("Phase 4E Final Hardening — Prompt Correspondence, Cache/Session Boun
       assert.equal(h.mockAiProvider.generateCalls.length, 1);
       assert.equal(h.mockAiProvider.generateCalls[0].systemInstruction, preview.systemInstruction);
       assert.equal(h.mockAiProvider.generateCalls[0].prompt, preview.exactUserPrompt);
+      const lastModalDetail = h.modalPrompts[h.modalPrompts.length - 1]?.detail ?? "";
+      assert.ok(lastModalDetail.includes("x-goog-api-key"));
+      assert.ok(lastModalDetail.includes("target API credentials"));
+      assert.equal(lastModalDetail.includes("Authorization"), false);
 
       // 2. Active job cancellation & cache clearing prevents late repopulation
       const dSlow = createDeferred<

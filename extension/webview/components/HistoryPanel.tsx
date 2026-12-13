@@ -58,7 +58,8 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
               role="listitem"
               className="history-row"
               onClick={() => onRestoreSafeTemplate(entry)}
-              title="Restore safe method and endpoint template (never restores secrets or auto-executes)"
+              aria-label={`Restore safe template ${entry.method} ${entry.url}`}
+              title={`Restore safe method and endpoint template: ${entry.method} ${entry.url} (never restores secrets or auto-executes)`}
             >
               <div className="history-row-top">
                 <span
@@ -66,7 +67,9 @@ export const HistoryPanel: React.FC<HistoryPanelProps> = ({
                 >
                   {entry.method}
                 </span>
-                <span className="history-url mono">{entry.url}</span>
+                <span className="history-url mono" title={entry.url}>
+                  {entry.url}
+                </span>
                 {entry.status !== null ? (
                   <span
                     className={`status-pill-sm ${
