@@ -40,7 +40,13 @@ export type AiErrorCode =
   | "AI_MALFORMED_RESPONSE"
   | "AI_CONCURRENT_BLOCKED"
   | "AI_PROVIDER_UNAVAILABLE"
-  | "AI_RESPONSE_TOO_LARGE";
+  | "AI_RESPONSE_TOO_LARGE"
+  | "AI_CONSENT_INVALID"
+  | "AI_STALE_TARGET"
+  | "AI_INVALID_CONTEXT"
+  | "AI_INVALID_EVIDENCE_REF"
+  | "AI_INVALID_RESPONSE"
+  | "AI_DEADLINE_EXCEEDED";
 
 export interface AiProviderError {
   code: AiErrorCode;
@@ -146,7 +152,11 @@ export interface AiProvider {
 // ============================================================================
 
 export const AI_DIGEST_SCHEMA_VERSION = "1.0.0";
-export const AI_PROMPT_SCHEMA_VERSION = "1.0.0";
+export const AI_PROMPT_SCHEMA_VERSION = "1.1.0";
+export const AI_RESPONSE_SCHEMA_VERSION = "1.0.0";
+
+export const AI_ADVISORY_NOTICE =
+  "AI-generated failure analysis is strictly advisory, may be inaccurate or incomplete, and requires developer verification. Deterministic test results, security findings, and scores remain authoritative.";
 
 export type AiAnalysisTargetKind =
   | "failed-test"
@@ -277,7 +287,8 @@ export type AiFailureCategory =
 
 export type AiConfidenceLevel = "LOW" | "MEDIUM" | "HIGH";
 
-export interface AiObservedEvidenceReference {
+export interface AiEvidenceCatalogEntry {
+  evidenceId: string;
   sourceKind:
     | "status"
     | "assertion"
@@ -286,6 +297,29 @@ export interface AiObservedEvidenceReference {
     | "limitation";
   code: string;
   summary: string;
+}
+
+export interface AiObservedEvidenceReference {
+  evidenceId: string;
+  sourceKind:
+    | "status"
+    | "assertion"
+    | "transport"
+    | "security-evidence"
+    | "limitation";
+  code: string;
+  summary: string;
+}
+
+export interface AiStructuredModelOutput {
+  summary: string;
+  citedEvidenceIds: string[];
+  possibleCauses: string[];
+  category: AiFailureCategory;
+  confidence: AiConfidenceLevel;
+  recommendedFixes: string[];
+  verificationSteps: string[];
+  limitations: string[];
 }
 
 export interface AiFailureAnalysisOutput {
@@ -300,6 +334,68 @@ export interface AiFailureAnalysisOutput {
   advisoryNotice: string;
 }
 
+export interface AiFailureAnalysisResult {
+  analysisId: string;
+  target: AiConsentTargetBinding;
+  workspaceScope: string;
+  provider: AiProviderId;
+  model: string;
+  generatedAt: string;
+  digestFingerprint: string;
+  digestSchemaVersion: string;
+  promptSchemaVersion: string;
+  responseSchemaVersion: string;
+  credentialRevision: string;
+  cached: boolean;
+  advisoryNotice: string;
+  deterministicEvidence: AiEvidenceCatalogEntry[];
+  analysis: AiFailureAnalysisOutput;
+  usage?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    totalTokenCount?: number;
+    latencyMs: number;
+  };
+}
+
+export type AiAnalysisProgressStage =
+  | "preparing"
+  | "validating-consent"
+  | "checking-cache"
+  | "contacting-provider"
+  | "retrying"
+  | "validating-response"
+  | "completed"
+  | "cancelled"
+  | "error";
+
+export interface AiAnalysisProgressEvent {
+  jobId: string;
+  stage: AiAnalysisProgressStage;
+  message: string;
+  attempt?: number;
+  maxAttempts?: number;
+}
+
+export interface AiHostIssuedApproval {
+  approvalId: string;
+  binding: AiConsentApprovalBinding;
+  seal: string;
+}
+
+export interface AiPreparedAnalysis {
+  preparedId: string;
+  workspaceScope: string;
+  target: AiConsentTargetBinding;
+  provider: AiProviderId;
+  model: string;
+  credentialRevision: string;
+  modelStatus: AiModelVerificationState;
+  hasApiKey: boolean;
+  promptPackage: GroundedAiPromptPackage;
+  createdAt: string;
+}
+
 export interface GroundedAiPromptPackage {
   promptSchemaVersion: string;
   digestFingerprint: string;
@@ -308,6 +404,7 @@ export interface GroundedAiPromptPackage {
   userPrompt: string;
   serializedContextJson: string;
   contextPreview: string;
+  evidenceCatalog: AiEvidenceCatalogEntry[];
   systemInstructionBytes: number;
   contextBytes: number;
   totalPromptBytes: number;
