@@ -4,7 +4,11 @@ import { getProjectById } from "@/lib/services/project";
 import { db } from "@/lib/db";
 import { parseAndNormalizeOpenApi } from "@/lib/openapi";
 import { generateTestCasesFromEndpoints } from "@/lib/ai";
-import { saveGeneratedTestCases } from "@/lib/services/test-case";
+import { getProjectTestCases, saveGeneratedTestCases } from "@/lib/services/test-case";
+import {
+  advanceSpecGenerationJobStep,
+  enqueueSpecGenerationJob,
+} from "@/lib/services/generation-queue";
 
 interface RouteParams {
   params: Promise<{ projectId: string }>;
@@ -50,12 +54,28 @@ export async function POST(req: Request, { params }: RouteParams) {
       );
     }
 
-    // Parse options from request body (e.g. clearExisting)
+    // Parse options from request body (e.g. clearExisting, queued mode, batchSize, concurrency)
     let clearExisting = true;
+    let forceQueued = false;
+    let batchSize = 15;
+    let concurrency = 3;
+    let includeDeterministicBaseline = true;
     try {
       const body = await req.json();
       if (body && typeof body.clearExisting === "boolean") {
         clearExisting = body.clearExisting;
+      }
+      if (body && body.mode === "queued") {
+        forceQueued = true;
+      }
+      if (body && typeof body.batchSize === "number") {
+        batchSize = Math.max(1, Math.min(50, Math.floor(body.batchSize)));
+      }
+      if (body && typeof body.concurrency === "number") {
+        concurrency = Math.max(1, Math.min(5, Math.floor(body.concurrency)));
+      }
+      if (body && typeof body.includeDeterministicBaseline === "boolean") {
+        includeDeterministicBaseline = body.includeDeterministicBaseline;
       }
     } catch {
       // Body is optional; default to replacing existing suite for a clean run
@@ -106,7 +126,58 @@ export async function POST(req: Request, { params }: RouteParams) {
       );
     }
 
-    // 6. Invoke Google Gemini AI engine
+    // 6. Use durable queued batch processing for large specs (> 20 endpoints) or explicit queued mode
+    if (forceQueued || endpoints.length > 20) {
+      const initialJob = await enqueueSpecGenerationJob({
+        projectId,
+        userId: session.id,
+        endpoints,
+        apiTitle: title || project.name,
+        apiVersion: version,
+        baseUrl: project.baseUrl,
+        batchSize,
+        concurrency,
+        clearExisting,
+        includeDeterministicBaseline,
+      });
+
+      const progress = await advanceSpecGenerationJobStep({
+        projectId,
+        userId: session.id,
+        jobId: initialJob.jobId,
+        maxBatchesPerStep: 2,
+        concurrency,
+      });
+
+      if (progress.done) {
+        const updated = await getProjectTestCases(projectId, session.id);
+        return NextResponse.json(
+          {
+            success: true,
+            queued: true,
+            jobId: progress.jobId,
+            progress,
+            count: updated?.testCases.length ?? progress.generatedTestCount,
+            testCases: updated?.testCases ?? [],
+            stats: updated?.stats ?? null,
+            warnings: progress.warnings,
+          },
+          { status: 201 }
+        );
+      }
+
+      return NextResponse.json(
+        {
+          success: true,
+          queued: true,
+          jobId: progress.jobId,
+          progress,
+        },
+        { status: 202 }
+      );
+    }
+
+    // Inline fast-path for small specs
     const generationResult = await generateTestCasesFromEndpoints(endpoints, {
       apiTitle: title || project.name,
       apiVersion: version,

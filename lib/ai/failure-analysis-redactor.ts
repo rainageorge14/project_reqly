@@ -1,5 +1,9 @@
 import { FailedTestContext } from "./failure-analysis-schema";
 import {
+  redactSecretPatternsInString,
+  sanitizeUntrustedText,
+} from "./prompt-security";
+import {
   isSensitiveHeaderName,
   isSensitiveQueryParamName,
   sanitizeEndpointForDisplay,
@@ -40,13 +44,11 @@ export function deepRedact(value: unknown): unknown {
   }
 
   if (typeof value === "string") {
+    const scrubbed = sanitizeUntrustedText(value, MAX_STRING_LENGTH);
     if (JWT_BEARER_PATTERN.test(value.trim()) && value.trim().length > 30) {
       return "[REDACTED_TOKEN]";
     }
-    if (value.length > MAX_STRING_LENGTH) {
-      return `${value.slice(0, MAX_STRING_LENGTH)}... [TRUNCATED]`;
-    }
-    return value;
+    return scrubbed;
   }
 
   if (typeof value === "number" || typeof value === "boolean") {
@@ -95,10 +97,8 @@ export function redactHeaders(
     } else if (typeof val === "string" && JWT_BEARER_PATTERN.test(val.trim())) {
       cleaned[key] = "[REDACTED_TOKEN]";
     } else {
-      cleaned[key] =
-        typeof val === "string" && val.length > 500
-          ? `${val.slice(0, 500)}... [TRUNCATED]`
-          : String(val);
+      const str = typeof val === "string" ? sanitizeUntrustedText(val, 500) : String(val);
+      cleaned[key] = redactSecretPatternsInString(str);
     }
   }
   return cleaned;
@@ -130,25 +130,23 @@ export function sanitizeFailuresForAi(
         ) {
           sanitizedParams[k] = "[REDACTED]";
         } else {
-          sanitizedParams[k] =
-            typeof v === "string" && v.length > 500
-              ? `${v.slice(0, 500)}... [TRUNCATED]`
-              : String(v);
+          const str = typeof v === "string" ? sanitizeUntrustedText(v, 500) : String(v);
+          sanitizedParams[k] = redactSecretPatternsInString(str);
         }
       }
     }
 
-    // Sanitize error message (scrub credentials/tokens and cap length)
-    let sanitizedError = f.error ? sanitizeErrorMessage(f.error) : null;
-    if (sanitizedError && sanitizedError.length > MAX_STRING_LENGTH) {
-      sanitizedError = `${sanitizedError.slice(0, MAX_STRING_LENGTH)}... [TRUNCATED]`;
-    }
+    // Sanitize error message against credential exposure and prompt-injection tags
+    const scrubbedError = f.error ? sanitizeErrorMessage(f.error) : null;
+    const sanitizedError = scrubbedError
+      ? sanitizeUntrustedText(scrubbedError, MAX_STRING_LENGTH)
+      : null;
 
     return {
       testCaseId: f.testCaseId,
-      name: f.name,
+      name: sanitizeUntrustedText(f.name, 160),
       method: f.method,
-      endpoint: sanitizeEndpointForDisplay(f.endpoint),
+      endpoint: sanitizeUntrustedText(sanitizeEndpointForDisplay(f.endpoint), 250),
       expectedStatus: f.expectedStatus,
       actualStatus: f.actualStatus,
       category: f.category,

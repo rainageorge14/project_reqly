@@ -76,6 +76,7 @@ model Project {
   testCases        TestCase[]
   testRuns         TestRun[]
   securityFindings SecurityFinding[]
+  generationJobs   GenerationJob[]
 
   @@index([userId])
 }
@@ -106,6 +107,7 @@ model TestCase {
   expectedStatus Int
   category       String
   source         TestSource   @default(MANUAL)
+  batchItemKey   String?      @unique
   createdAt      DateTime     @default(now())
 
   project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -181,4 +183,54 @@ model AuditLog {
 
   @@index([userId])
   @@index([action])
+}
+
+model GenerationJob {
+  id                         String            @id @default(cuid())
+  projectId                  String
+  userId                     String
+  apiTitle                   String
+  apiVersion                 String
+  baseUrl                    String
+  status                     String            @default("QUEUED")
+  totalEndpoints             Int               @default(0)
+  batchSize                  Int               @default(20)
+  concurrency                Int               @default(3)
+  deterministicBaselineCount Int               @default(0)
+  generatedTestCount         Int               @default(0)
+  retryCountTotal            Int               @default(0)
+  warnings                   Json?
+  createdAt                  DateTime          @default(now())
+  updatedAt                  DateTime          @updatedAt
+  completedAt                DateTime?
+
+  project                    Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  batches                    GenerationBatch[]
+
+  @@index([projectId])
+  @@index([status])
+}
+
+model GenerationBatch {
+  id             String        @id @default(cuid())
+  jobId          String
+  batchIndex     Int
+  idempotencyKey String        @unique
+  status         String        @default("QUEUED")
+  attemptCount   Int           @default(0)
+  maxAttempts    Int           @default(3)
+  nextAttemptAt  DateTime      @default(now())
+  leaseExpiresAt DateTime?
+  workerToken    String?
+  endpoints      Json
+  generatedCount Int           @default(0)
+  lastError      String?       @db.Text
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  job            GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, batchIndex])
+  @@index([jobId, status])
+  @@index([status, nextAttemptAt])
 }
