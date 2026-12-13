@@ -2,6 +2,10 @@ import { db } from "@/lib/db";
 import { getProjectById } from "@/lib/services/project";
 import { EnrichedTestRun, EnrichedTestResult } from "@/lib/services/test-run";
 import { TestResultStatus, TestRunStatus } from "@prisma/client";
+import {
+  sanitizeEndpointForDisplay,
+  sanitizeErrorMessage,
+} from "@/lib/api-testing/security";
 
 export type OutcomeClassification =
   | "REGRESSION" // Passed/Warning in base -> Failed/Error in target
@@ -424,12 +428,12 @@ export async function compareProjectTestRuns(
       testCaseId: tr.testCaseId,
       testCaseName: tr.testCase?.name || "Test Case",
       method: tr.testCase?.method || "GET",
-      endpoint: tr.testCase?.endpoint || "",
+      endpoint: sanitizeEndpointForDisplay(tr.testCase?.endpoint || ""),
       expectedStatus: tr.testCase?.expectedStatus || 200,
       status: tr.status,
       actualStatus: tr.actualStatus,
       responseTime: tr.responseTime,
-      error: tr.error,
+      error: tr.error ? sanitizeErrorMessage(tr.error) : null,
       createdAt: tr.createdAt.toISOString(),
     }));
 

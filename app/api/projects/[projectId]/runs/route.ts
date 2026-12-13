@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { getProjectById } from "@/lib/services/project";
 import {
+  DestructiveAuthorizationError,
   createAndExecuteTestRun,
   getProjectTestRuns,
 } from "@/lib/services/test-run";
@@ -35,21 +36,46 @@ export async function POST(req: Request, { params }: RouteParams) {
     }
 
     let testCaseIds: string[] | undefined = undefined;
+    let allowDestructiveMethods = false;
+    let confirmedDestructive = false;
+    let allowStateChangingPosts: boolean | undefined = undefined;
     try {
       const body = await req.json();
-      if (body && Array.isArray(body.testCaseIds)) {
-        testCaseIds = body.testCaseIds;
+      if (body && typeof body === "object") {
+        if (Array.isArray(body.testCaseIds)) {
+          testCaseIds = body.testCaseIds;
+        }
+        allowDestructiveMethods = body.allowDestructiveMethods === true;
+        confirmedDestructive = body.confirmedDestructive === true;
+        if (typeof body.allowStateChangingPosts === "boolean") {
+          allowStateChangingPosts = body.allowStateChangingPosts;
+        }
       }
     } catch {
-      // Body is optional; executing all tests by default
+      // Body is optional; executing all non-destructive tests by default
     }
 
     const run = await createAndExecuteTestRun(projectId, session.id, {
       testCaseIds,
+      allowDestructiveMethods,
+      confirmedDestructive,
+      allowStateChangingPosts,
     });
 
     return NextResponse.json({ success: true, run }, { status: 201 });
   } catch (error) {
+    if (error instanceof DestructiveAuthorizationError) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: error.message,
+          code: "DESTRUCTIVE_AUTHORIZATION_REQUIRED",
+          destructiveMethods: error.destructiveMethods,
+        },
+        { status: 403 }
+      );
+    }
+
     console.error("Test execution error:", error);
     const message =
       error instanceof Error ? error.message : "Unknown execution error.";

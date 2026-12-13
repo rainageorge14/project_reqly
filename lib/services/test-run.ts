@@ -1,13 +1,34 @@
 import { db } from "@/lib/db";
 import { getProjectById } from "@/lib/services/project";
 import { logAudit } from "@/lib/services/audit";
-import { enrichTestCase, EnrichedTestCase } from "@/lib/services/test-case";
-import { executeTestSuite } from "@/lib/api-testing";
+import {
+  enrichTestCaseForServerExecution,
+  EnrichedTestCase,
+} from "@/lib/services/test-case";
+import {
+  DESTRUCTIVE_HTTP_METHODS,
+  executeTestSuite,
+} from "@/lib/api-testing";
 import { TestRunStatus, TestResultStatus } from "@prisma/client";
 import { FailureAnalysis } from "@/lib/ai/failure-analysis-schema";
 
 export interface CreateRunOptions {
   testCaseIds?: string[];
+  allowDestructiveMethods?: boolean;
+  confirmedDestructive?: boolean;
+  allowStateChangingPosts?: boolean;
+}
+
+export class DestructiveAuthorizationError extends Error {
+  public readonly destructiveMethods: string[];
+  constructor(methods: string[]) {
+    const unique = Array.from(new Set(methods)).sort();
+    super(
+      `Execution blocked: selected suite contains destructive HTTP method(s) (${unique.join(", ")}) which require explicit user authorization.`
+    );
+    this.name = "DestructiveAuthorizationError";
+    this.destructiveMethods = unique;
+  }
 }
 
 export interface EnrichedTestResult {
@@ -79,7 +100,27 @@ export async function createAndExecuteTestRun(
     throw new Error("No test cases found for execution.");
   }
 
-  const enrichedCases: EnrichedTestCase[] = rawTestCases.map(enrichTestCase);
+  const enrichedCases: Array<EnrichedTestCase & { secretsToScrub: string[] }> =
+    rawTestCases.map(enrichTestCaseForServerExecution);
+
+  // Server-side destructive-method enforcement (DELETE, PUT, PATCH)
+  const destructiveMethodsFound = Array.from(
+    new Set(
+      enrichedCases
+        .map((tc) => tc.method.toUpperCase())
+        .filter((m) => DESTRUCTIVE_HTTP_METHODS.has(m))
+    )
+  );
+  const hasStateChangingPosts = enrichedCases.some(
+    (tc) => tc.method.toUpperCase() === "POST"
+  );
+
+  if (
+    destructiveMethodsFound.length > 0 &&
+    !(options.allowDestructiveMethods === true && options.confirmedDestructive === true)
+  ) {
+    throw new DestructiveAuthorizationError(destructiveMethodsFound);
+  }
 
   // 2. Create initial TestRun record
   const initialRun = await db.testRun.create({
@@ -92,7 +133,13 @@ export async function createAndExecuteTestRun(
   });
 
   // 3. Execute HTTP requests via server-side testing engine
-  const executionSummary = await executeTestSuite(project.baseUrl, enrichedCases);
+  const executionSummary = await executeTestSuite(project.baseUrl, enrichedCases, {
+    authorization: {
+      allowDestructiveMethods: Boolean(options.allowDestructiveMethods),
+      explicitUserConfirmation: Boolean(options.confirmedDestructive),
+      allowStateChangingPosts: options.allowStateChangingPosts,
+    },
+  });
 
   // 4. Determine final test run status
   const finalStatus: TestRunStatus =
@@ -143,6 +190,9 @@ export async function createAndExecuteTestRun(
       failed: executionSummary.failed + executionSummary.errors,
       warnings: executionSummary.warnings,
       durationMs: executionSummary.durationMs,
+      hasDestructiveMethods: destructiveMethodsFound.length > 0,
+      allowDestructiveMethods: Boolean(options.allowDestructiveMethods),
+      hasStateChangingPosts,
     },
   });
 

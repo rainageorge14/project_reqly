@@ -1,4 +1,10 @@
 import { FailedTestContext } from "./failure-analysis-schema";
+import {
+  isSensitiveHeaderName,
+  isSensitiveQueryParamName,
+  sanitizeEndpointForDisplay,
+  sanitizeErrorMessage,
+} from "@/lib/api-testing/security";
 
 const SENSITIVE_HEADER_KEYS = new Set([
   "authorization",
@@ -77,9 +83,14 @@ export function redactHeaders(
   if (!headers || typeof headers !== "object") return {};
 
   const cleaned: Record<string, string> = {};
-  for (const [key, val] of Object.entries(headers)) {
+  for (const [key, val] of Object.entries(headers as Record<string, unknown>)) {
     const lower = key.toLowerCase();
-    if (SENSITIVE_HEADER_KEYS.has(lower) || SENSITIVE_KEY_PATTERN.test(lower)) {
+    if (
+      SENSITIVE_HEADER_KEYS.has(lower) ||
+      isSensitiveHeaderName(key) ||
+      SENSITIVE_KEY_PATTERN.test(lower) ||
+      (val !== null && typeof val === "object")
+    ) {
       cleaned[key] = "[REDACTED]";
     } else if (typeof val === "string" && JWT_BEARER_PATTERN.test(val.trim())) {
       cleaned[key] = "[REDACTED_TOKEN]";
@@ -111,8 +122,12 @@ export function sanitizeFailuresForAi(
     let sanitizedParams: Record<string, string> | undefined = undefined;
     if (f.queryParams && typeof f.queryParams === "object") {
       sanitizedParams = {};
-      for (const [k, v] of Object.entries(f.queryParams)) {
-        if (SENSITIVE_KEY_PATTERN.test(k)) {
+      for (const [k, v] of Object.entries(f.queryParams as Record<string, unknown>)) {
+        if (
+          SENSITIVE_KEY_PATTERN.test(k) ||
+          isSensitiveQueryParamName(k) ||
+          (v !== null && typeof v === "object")
+        ) {
           sanitizedParams[k] = "[REDACTED]";
         } else {
           sanitizedParams[k] =
@@ -123,8 +138,8 @@ export function sanitizeFailuresForAi(
       }
     }
 
-    // Sanitize error message (cap length and remove local file paths or passwords)
-    let sanitizedError = f.error || null;
+    // Sanitize error message (scrub credentials/tokens and cap length)
+    let sanitizedError = f.error ? sanitizeErrorMessage(f.error) : null;
     if (sanitizedError && sanitizedError.length > MAX_STRING_LENGTH) {
       sanitizedError = `${sanitizedError.slice(0, MAX_STRING_LENGTH)}... [TRUNCATED]`;
     }
@@ -133,7 +148,7 @@ export function sanitizeFailuresForAi(
       testCaseId: f.testCaseId,
       name: f.name,
       method: f.method,
-      endpoint: f.endpoint,
+      endpoint: sanitizeEndpointForDisplay(f.endpoint),
       expectedStatus: f.expectedStatus,
       actualStatus: f.actualStatus,
       category: f.category,
