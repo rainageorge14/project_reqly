@@ -3,8 +3,11 @@ import { buildHttpRequest } from "@/lib/api-testing/request-builder";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_RESPONSE_SIZE_BYTES,
+  OutboundExecutionAuthorization,
+  evaluateHttpMethodPolicy,
   sanitizeErrorMessage,
 } from "@/lib/api-testing/security";
+import { executeSafeOutboundHttp } from "@/lib/api-testing/outbound-http";
 import { SecurityCheckResult } from "./security-types";
 
 // Patterns indicating excessive diagnostic or sensitive framework leakage
@@ -39,13 +42,15 @@ const INTERNAL_PATH_PATTERNS = [
 ];
 
 /**
- * Executes a controlled non-destructive probe request safely.
+ * Executes a controlled non-destructive probe request safely through Reqly's
+ * SSRF-protected, DNS-pinned, streaming-capped outbound HTTP client.
  */
 async function sendSafeProbe(
   url: string,
   method: string,
   headers: Record<string, string> = {},
-  body?: string
+  body?: string,
+  authorization?: OutboundExecutionAuthorization
 ): Promise<{
   status: number | null;
   headers: Headers | null;
@@ -53,62 +58,35 @@ async function sendSafeProbe(
   durationMs: number;
   error?: string;
 }> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_REQUEST_TIMEOUT_MS);
   const start = performance.now();
 
   try {
-    const res = await fetch(url, {
+    const res = await executeSafeOutboundHttp({
+      url,
       method,
       headers: {
         Accept: "application/json, text/plain, */*",
         ...headers,
       },
       body: method !== "GET" && method !== "HEAD" ? body : undefined,
-      redirect: "manual",
-      signal: controller.signal,
+      timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+      maxResponseBytes: MAX_RESPONSE_SIZE_BYTES,
+      redirectPolicy: "manual",
+      authorization,
     });
 
-    const durationMs = Math.round(performance.now() - start);
-    clearTimeout(timeoutId);
-
-    // Read bounded response text
-    let text = "";
-    try {
-      const reader = res.body?.getReader();
-      if (reader) {
-        let total = 0;
-        const chunks: Uint8Array[] = [];
-        while (total < MAX_RESPONSE_SIZE_BYTES) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            chunks.push(value);
-            total += value.length;
-          }
-        }
-        await reader.cancel();
-        text = new TextDecoder().decode(
-          chunks.reduce((acc, c) => {
-            const merged = new Uint8Array(acc.length + c.length);
-            merged.set(acc);
-            merged.set(c, acc.length);
-            return merged;
-          }, new Uint8Array(0))
-        );
-      }
-    } catch {
-      // Body reading is secondary to headers and status
+    const headerObj = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) {
+      headerObj.set(k, v);
     }
 
     return {
       status: res.status,
-      headers: res.headers,
-      text,
-      durationMs,
+      headers: headerObj,
+      text: res.bodyText,
+      durationMs: Math.round(performance.now() - start),
     };
   } catch (err: unknown) {
-    clearTimeout(timeoutId);
     return {
       status: null,
       headers: null,
@@ -125,10 +103,28 @@ async function sendSafeProbe(
  */
 export async function checkAuthenticationEnforcement(
   baseUrl: string,
-  endpoint: NormalizedEndpoint
+  endpoint: NormalizedEndpoint,
+  authorization?: OutboundExecutionAuthorization
 ): Promise<SecurityCheckResult> {
   const start = performance.now();
   const checkId = `auth-${endpoint.method}-${endpoint.path}`;
+
+  const policy = evaluateHttpMethodPolicy(endpoint.method, {
+    allowDestructiveMethods: authorization?.allowDestructiveMethods ?? false,
+    explicitUserConfirmation: authorization?.explicitUserConfirmation ?? false,
+    allowStateChangingPosts: authorization?.allowStateChangingPosts ?? false,
+  });
+  if (!policy.allowed) {
+    return {
+      checkId,
+      name: "Authentication Enforcement",
+      category: "Authentication",
+      endpoint: endpoint.path,
+      method: endpoint.method,
+      status: "INCONCLUSIVE",
+      durationMs: 0,
+    };
+  }
 
   // Check if the endpoint requires auth based on spec security definitions or path semantics
   const isExplicitlySecured =
@@ -176,7 +172,13 @@ export async function checkAuthenticationEnforcement(
   }
 
   // Send unauthenticated request
-  const probe = await sendSafeProbe(reqBuild.request.url, reqBuild.request.method);
+  const probe = await sendSafeProbe(
+    reqBuild.request.url,
+    reqBuild.request.method,
+    {},
+    undefined,
+    authorization ?? { allowStateChangingPosts: false }
+  );
 
   if (probe.status === null) {
     return {
@@ -244,9 +246,27 @@ export async function checkAuthenticationEnforcement(
  */
 export async function checkErrorDisclosure(
   baseUrl: string,
-  endpoint: NormalizedEndpoint
+  endpoint: NormalizedEndpoint,
+  authorization?: OutboundExecutionAuthorization
 ): Promise<SecurityCheckResult> {
   const checkId = `err-disc-${endpoint.method}-${endpoint.path}`;
+
+  const policy = evaluateHttpMethodPolicy(endpoint.method, {
+    allowDestructiveMethods: authorization?.allowDestructiveMethods ?? false,
+    explicitUserConfirmation: authorization?.explicitUserConfirmation ?? false,
+    allowStateChangingPosts: authorization?.allowStateChangingPosts ?? false,
+  });
+  if (!policy.allowed) {
+    return {
+      checkId,
+      name: "Error & Information Disclosure",
+      category: "Error Disclosure",
+      endpoint: endpoint.path,
+      method: endpoint.method,
+      status: "INCONCLUSIVE",
+      durationMs: 0,
+    };
+  }
 
   // Send an unexpected payload probe to trigger error handling
   const reqBuild = buildHttpRequest({
@@ -274,7 +294,8 @@ export async function checkErrorDisclosure(
     reqBuild.request.url,
     reqBuild.request.method,
     reqBuild.request.headers,
-    reqBuild.request.body
+    reqBuild.request.body,
+    authorization ?? { allowStateChangingPosts: false }
   );
 
   if (probe.status === null) {
@@ -376,7 +397,8 @@ export async function checkErrorDisclosure(
  */
 export async function checkInputValidation(
   baseUrl: string,
-  endpoint: NormalizedEndpoint
+  endpoint: NormalizedEndpoint,
+  authorization?: OutboundExecutionAuthorization
 ): Promise<SecurityCheckResult> {
   const checkId = `input-val-${endpoint.method}-${endpoint.path}`;
 
@@ -394,6 +416,23 @@ export async function checkInputValidation(
       endpoint: endpoint.path,
       method: endpoint.method,
       status: "PASSED",
+      durationMs: 0,
+    };
+  }
+
+  const policy = evaluateHttpMethodPolicy(endpoint.method, {
+    allowDestructiveMethods: authorization?.allowDestructiveMethods ?? false,
+    explicitUserConfirmation: authorization?.explicitUserConfirmation ?? false,
+    allowStateChangingPosts: authorization?.allowStateChangingPosts ?? false,
+  });
+  if (!policy.allowed) {
+    return {
+      checkId,
+      name: "Input Validation Handling",
+      category: "Input Validation",
+      endpoint: endpoint.path,
+      method: endpoint.method,
+      status: "INCONCLUSIVE",
       durationMs: 0,
     };
   }
@@ -423,7 +462,8 @@ export async function checkInputValidation(
     reqBuild.request.url,
     reqBuild.request.method,
     reqBuild.request.headers,
-    reqBuild.request.body
+    reqBuild.request.body,
+    authorization ?? { allowStateChangingPosts: false }
   );
 
   if (probe.status === null) {
@@ -605,9 +645,27 @@ export async function checkSecurityHeaders(
  */
 export async function checkInjectionDelimiterHandling(
   baseUrl: string,
-  endpoint: NormalizedEndpoint
+  endpoint: NormalizedEndpoint,
+  authorization?: OutboundExecutionAuthorization
 ): Promise<SecurityCheckResult> {
   const checkId = `injection-probe-${endpoint.method}-${endpoint.path}`;
+
+  const policy = evaluateHttpMethodPolicy(endpoint.method, {
+    allowDestructiveMethods: authorization?.allowDestructiveMethods ?? false,
+    explicitUserConfirmation: authorization?.explicitUserConfirmation ?? false,
+    allowStateChangingPosts: authorization?.allowStateChangingPosts ?? false,
+  });
+  if (!policy.allowed) {
+    return {
+      checkId,
+      name: "Injection Delimiter Handling",
+      category: "Input Validation",
+      endpoint: endpoint.path,
+      method: endpoint.method,
+      status: "INCONCLUSIVE",
+      durationMs: 0,
+    };
+  }
 
   // Safe delimiter probe string: does not alter records or execute payloads
   const safeProbe = "test'\"`;--";
@@ -637,7 +695,8 @@ export async function checkInjectionDelimiterHandling(
     reqBuild.request.url,
     reqBuild.request.method,
     reqBuild.request.headers,
-    reqBuild.request.body
+    reqBuild.request.body,
+    authorization ?? { allowStateChangingPosts: false }
   );
 
   if (probe.status === null) {

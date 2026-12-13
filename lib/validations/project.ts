@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validateTargetUrl } from "@/lib/api-testing/security";
 
 export const projectSchema = z.object({
   name: z
@@ -15,19 +16,17 @@ export const projectSchema = z.object({
   baseUrl: z
     .string()
     .trim()
-    .refine(
-      (val) => {
-        try {
-          const url = new URL(val);
-          return url.protocol === "http:" || url.protocol === "https:";
-        } catch {
-          return false;
-        }
-      },
-      {
-        message: "Base URL must be a valid HTTP or HTTPS URL (e.g. https://api.example.com)",
+    .superRefine((val, ctx) => {
+      const check = validateTargetUrl(val);
+      if (!check.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            check.error ||
+            "Base URL must be a public HTTP or HTTPS URL (e.g. https://api.example.com)",
+        });
       }
-    ),
+    }),
 });
 
 export type ProjectInput = z.infer<typeof projectSchema>;

@@ -3,8 +3,20 @@ import { TestResultStatus } from "@prisma/client";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_RESPONSE_SIZE_BYTES,
+  OutboundExecutionAuthorization,
+  evaluateHttpMethodPolicy,
+  extractSecretsFromUrl,
+  isSensitiveHeaderName,
+  isSensitiveQueryParamName,
   sanitizeErrorMessage,
+  sanitizeUrlForDisplay,
 } from "./security";
+import {
+  DnsLookupFn,
+  OutboundRequestFactory,
+  RedirectPolicy,
+  executeSafeOutboundHttp,
+} from "./outbound-http";
 import { buildHttpRequest } from "./request-builder";
 import { validateResponse } from "./response-validator";
 
@@ -31,19 +43,74 @@ export interface TestSuiteExecutionSummary {
   results: SingleTestExecutionResult[];
 }
 
+export interface TestExecutionOptions {
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  redirectPolicy?: RedirectPolicy;
+  authorization?: OutboundExecutionAuthorization;
+  secretsToScrub?: string[];
+  lookupFn?: DnsLookupFn;
+  requestFactory?: OutboundRequestFactory;
+}
+
 /**
  * Executes a single test case against the target server with security protections:
- * - Abort timeout (10s)
- * - Manual redirect policy (prevents SSRF redirection bypass)
- * - Response body length cap (1MB)
- * - Exact response latency measurement
+ * - Server-side destructive-method enforcement (DELETE/PUT/PATCH blocked by default)
+ * - SSRF validation + single DNS lookup + IP pinning (anti-DNS-rebinding)
+ * - Redirect blocking / safe hop validation
+ * - Request timeout & streaming 1 MB response-size abort limit
+ * - Credential scrubbing from target URLs and error messages
  */
 export async function executeSingleTestCase(
   baseUrl: string,
-  testCase: EnrichedTestCase,
-  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS
+  testCase: EnrichedTestCase & { secretsToScrub?: string[] },
+  timeoutOrOptions: number | TestExecutionOptions = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<SingleTestExecutionResult> {
-  // 1. Build and validate HTTP request
+  const options: TestExecutionOptions =
+    typeof timeoutOrOptions === "number"
+      ? { timeoutMs: timeoutOrOptions }
+      : timeoutOrOptions;
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const derivedHeaderSecrets = Object.entries(testCase.headers ?? {})
+    .filter(([k, v]) => isSensitiveHeaderName(k) && typeof v === "string" && v !== "[REDACTED]")
+    .map(([, v]) => v);
+  const derivedQuerySecrets = Object.entries(testCase.queryParams ?? {})
+    .filter(([k, v]) => isSensitiveQueryParamName(k) && typeof v === "string" && v !== "[REDACTED]")
+    .map(([, v]) => v);
+  const secretsToScrub = Array.from(
+    new Set([
+      ...(options.secretsToScrub ?? []),
+      ...(testCase.secretsToScrub ?? []),
+      ...derivedHeaderSecrets,
+      ...derivedQuerySecrets,
+      ...extractSecretsFromUrl(baseUrl),
+    ])
+  );
+
+  // 1. Server-side destructive / state-changing method policy enforcement
+  const methodCheck = evaluateHttpMethodPolicy(
+    testCase.method,
+    options.authorization
+  );
+  if (!methodCheck.allowed) {
+    return {
+      testCaseId: testCase.id,
+      testCaseName: testCase.name,
+      method: testCase.method,
+      endpoint: testCase.endpoint,
+      targetUrl: sanitizeUrlForDisplay(baseUrl),
+      expectedStatus: testCase.expectedStatus,
+      actualStatus: null,
+      responseTime: null,
+      status: "ERROR",
+      error:
+        methodCheck.reason ||
+        `HTTP method ${testCase.method} blocked by security policy.`,
+    };
+  }
+
+  // 2. Build and validate HTTP request syntax & URL SSRF rules
   const buildResult = buildHttpRequest({
     baseUrl,
     method: testCase.method,
@@ -59,48 +126,41 @@ export async function executeSingleTestCase(
       testCaseName: testCase.name,
       method: testCase.method,
       endpoint: testCase.endpoint,
-      targetUrl: baseUrl,
+      targetUrl: sanitizeUrlForDisplay(baseUrl),
       expectedStatus: testCase.expectedStatus,
       actualStatus: null,
       responseTime: null,
       status: "ERROR",
-      error: buildResult.error || "Failed to construct valid HTTP request.",
+      error: sanitizeErrorMessage(
+        buildResult.error || "Failed to construct valid HTTP request.",
+        secretsToScrub
+      ),
     };
   }
 
   const { url, method, headers, body } = buildResult.request;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
+  const safeDisplayUrl = sanitizeUrlForDisplay(url);
+  const allSecretsToScrub = Array.from(
+    new Set([...secretsToScrub, ...extractSecretsFromUrl(url)])
+  );
   const startTime = performance.now();
 
   try {
-    const response = await fetch(url, {
+    const response = await executeSafeOutboundHttp({
+      url,
       method,
       headers,
       body: method !== "GET" && method !== "HEAD" ? body : undefined,
-      redirect: "manual", // Prevent arbitrary SSRF redirects
-      signal: controller.signal,
+      timeoutMs,
+      maxResponseBytes: options.maxResponseBytes ?? MAX_RESPONSE_SIZE_BYTES,
+      redirectPolicy: options.redirectPolicy ?? "manual",
+      authorization: options.authorization,
+      secretsToScrub: allSecretsToScrub,
+      lookupFn: options.lookupFn,
+      requestFactory: options.requestFactory,
     });
 
     const elapsedMs = Math.round(performance.now() - startTime);
-    clearTimeout(timeoutId);
-
-    // Drain response safely within size limits to avoid memory bloat
-    try {
-      const reader = response.body?.getReader();
-      if (reader) {
-        let bytesRead = 0;
-        while (bytesRead < MAX_RESPONSE_SIZE_BYTES) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          bytesRead += value ? value.length : 0;
-        }
-        await reader.cancel();
-      }
-    } catch {
-      // Ignore reader drain failures; headers and status are already received
-    }
 
     const validation = validateResponse({
       expectedStatus: testCase.expectedStatus,
@@ -113,24 +173,25 @@ export async function executeSingleTestCase(
       testCaseName: testCase.name,
       method: testCase.method,
       endpoint: testCase.endpoint,
-      targetUrl: url,
+      targetUrl: safeDisplayUrl,
       expectedStatus: testCase.expectedStatus,
       actualStatus: response.status,
       responseTime: elapsedMs,
       status: validation.status,
-      error: validation.error,
+      error: validation.error
+        ? sanitizeErrorMessage(validation.error, allSecretsToScrub)
+        : null,
     };
   } catch (err: unknown) {
-    clearTimeout(timeoutId);
     const elapsedMs = Math.round(performance.now() - startTime);
-    const cleanError = sanitizeErrorMessage(err);
+    const cleanError = sanitizeErrorMessage(err, allSecretsToScrub);
 
     return {
       testCaseId: testCase.id,
       testCaseName: testCase.name,
       method: testCase.method,
       endpoint: testCase.endpoint,
-      targetUrl: url,
+      targetUrl: safeDisplayUrl,
       expectedStatus: testCase.expectedStatus,
       actualStatus: null,
       responseTime: elapsedMs,
@@ -141,20 +202,24 @@ export async function executeSingleTestCase(
 }
 
 /**
- * Executes a collection of test cases with bounded concurrency (default 3 concurrent requests)
+ * Executes a collection of test cases with bounded concurrency
  * to avoid overloading target servers.
  */
 export async function executeTestSuite(
   baseUrl: string,
-  testCases: EnrichedTestCase[],
+  testCases: Array<EnrichedTestCase & { secretsToScrub?: string[] }>,
   options: {
     concurrency?: number;
     timeoutMs?: number;
+    maxResponseBytes?: number;
+    redirectPolicy?: RedirectPolicy;
+    authorization?: OutboundExecutionAuthorization;
+    lookupFn?: DnsLookupFn;
+    requestFactory?: OutboundRequestFactory;
     onProgress?: (completed: number, total: number) => void;
   } = {}
 ): Promise<TestSuiteExecutionSummary> {
   const concurrency = Math.max(1, options.concurrency || 6);
-  const timeoutMs = options.timeoutMs || DEFAULT_REQUEST_TIMEOUT_MS;
   const total = testCases.length;
 
   const results: SingleTestExecutionResult[] = [];
@@ -165,11 +230,19 @@ export async function executeTestSuite(
 
   const suiteStartTime = performance.now();
 
-  // Execute in batches of `concurrency`
   for (let i = 0; i < total; i += concurrency) {
     const slice = testCases.slice(i, i + concurrency);
     const sliceResults = await Promise.all(
-      slice.map((tc) => executeSingleTestCase(baseUrl, tc, timeoutMs))
+      slice.map((tc) =>
+        executeSingleTestCase(baseUrl, tc, {
+          timeoutMs: options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+          maxResponseBytes: options.maxResponseBytes ?? MAX_RESPONSE_SIZE_BYTES,
+          redirectPolicy: options.redirectPolicy ?? "manual",
+          authorization: options.authorization,
+          lookupFn: options.lookupFn,
+          requestFactory: options.requestFactory,
+        })
+      )
     );
 
     for (const r of sliceResults) {
