@@ -6,7 +6,9 @@ import {
   FailedTestContext,
   FailureAnalysis,
   generateFailureAnalysis,
+  redactHeaders,
 } from "@/lib/ai";
+import { sanitizeHeaders } from "@/lib/api-testing/security";
 
 export class NoFailuresError extends Error {
   constructor(message: string = "No failed tests found in this test run.") {
@@ -55,20 +57,36 @@ export async function analyzeTestRunFailures(
     );
   }
 
-  // Map to sanitized diagnostic context
-  const failureContexts: FailedTestContext[] = failedResults.map((r) => ({
-    testCaseId: r.testCaseId,
-    name: r.testCase?.name || "Test Case",
-    method: r.testCase?.method || "GET",
-    endpoint: r.testCase?.endpoint || "",
-    expectedStatus: r.testCase?.expectedStatus || 200,
-    actualStatus: r.actualStatus,
-    category: r.testCase?.category || "Functional",
-    responseTimeMs: r.responseTime,
-    error: r.error,
-    headers: (r.testCase?.headers as Record<string, string>) || undefined,
-    requestBody: r.testCase?.body || undefined,
-  }));
+  // Map to redacted & sanitized diagnostic context before leaving service layer
+  const failureContexts: FailedTestContext[] = failedResults.map((r) => {
+    const rawHeaders = (r.testCase?.headers && typeof r.testCase.headers === "object"
+      ? r.testCase.headers
+      : {}) as Record<string, string>;
+    const maskedHeaders = redactHeaders(sanitizeHeaders(rawHeaders));
+    const bodyObj =
+      r.testCase?.body && typeof r.testCase.body === "object"
+        ? (r.testCase.body as Record<string, unknown>)
+        : null;
+    const rawQueryParams =
+      bodyObj && bodyObj.queryParams && typeof bodyObj.queryParams === "object"
+        ? (bodyObj.queryParams as Record<string, string>)
+        : undefined;
+
+    return {
+      testCaseId: r.testCaseId,
+      name: r.testCase?.name || "Test Case",
+      method: r.testCase?.method || "GET",
+      endpoint: r.testCase?.endpoint || "",
+      expectedStatus: r.testCase?.expectedStatus || 200,
+      actualStatus: r.actualStatus,
+      category: r.testCase?.category || "Functional",
+      responseTimeMs: r.responseTime,
+      error: r.error,
+      headers: maskedHeaders,
+      queryParams: rawQueryParams,
+      requestBody: r.testCase?.body || undefined,
+    };
+  });
 
   // Execute Gemini AI analysis
   const analysis = await generateFailureAnalysis(failureContexts);

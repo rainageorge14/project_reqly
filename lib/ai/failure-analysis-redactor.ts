@@ -1,4 +1,8 @@
 import { FailedTestContext } from "./failure-analysis-schema";
+import {
+  redactSecretPatternsInString,
+  sanitizeUntrustedText,
+} from "./prompt-security";
 
 const SENSITIVE_HEADER_KEYS = new Set([
   "authorization",
@@ -34,13 +38,11 @@ export function deepRedact(value: unknown): unknown {
   }
 
   if (typeof value === "string") {
+    const scrubbed = sanitizeUntrustedText(value, MAX_STRING_LENGTH);
     if (JWT_BEARER_PATTERN.test(value.trim()) && value.trim().length > 30) {
       return "[REDACTED_TOKEN]";
     }
-    if (value.length > MAX_STRING_LENGTH) {
-      return `${value.slice(0, MAX_STRING_LENGTH)}... [TRUNCATED]`;
-    }
-    return value;
+    return scrubbed;
   }
 
   if (typeof value === "number" || typeof value === "boolean") {
@@ -77,17 +79,19 @@ export function redactHeaders(
   if (!headers || typeof headers !== "object") return {};
 
   const cleaned: Record<string, string> = {};
-  for (const [key, val] of Object.entries(headers)) {
+  for (const [key, val] of Object.entries(headers as Record<string, unknown>)) {
     const lower = key.toLowerCase();
-    if (SENSITIVE_HEADER_KEYS.has(lower) || SENSITIVE_KEY_PATTERN.test(lower)) {
+    if (
+      SENSITIVE_HEADER_KEYS.has(lower) ||
+      SENSITIVE_KEY_PATTERN.test(lower) ||
+      (val !== null && typeof val === "object")
+    ) {
       cleaned[key] = "[REDACTED]";
     } else if (typeof val === "string" && JWT_BEARER_PATTERN.test(val.trim())) {
       cleaned[key] = "[REDACTED_TOKEN]";
     } else {
-      cleaned[key] =
-        typeof val === "string" && val.length > 500
-          ? `${val.slice(0, 500)}... [TRUNCATED]`
-          : String(val);
+      const str = typeof val === "string" ? sanitizeUntrustedText(val, 500) : String(val);
+      cleaned[key] = redactSecretPatternsInString(str);
     }
   }
   return cleaned;
@@ -111,29 +115,26 @@ export function sanitizeFailuresForAi(
     let sanitizedParams: Record<string, string> | undefined = undefined;
     if (f.queryParams && typeof f.queryParams === "object") {
       sanitizedParams = {};
-      for (const [k, v] of Object.entries(f.queryParams)) {
-        if (SENSITIVE_KEY_PATTERN.test(k)) {
+      for (const [k, v] of Object.entries(f.queryParams as Record<string, unknown>)) {
+        if (SENSITIVE_KEY_PATTERN.test(k) || (v !== null && typeof v === "object")) {
           sanitizedParams[k] = "[REDACTED]";
         } else {
-          sanitizedParams[k] =
-            typeof v === "string" && v.length > 500
-              ? `${v.slice(0, 500)}... [TRUNCATED]`
-              : String(v);
+          const str = typeof v === "string" ? sanitizeUntrustedText(v, 500) : String(v);
+          sanitizedParams[k] = redactSecretPatternsInString(str);
         }
       }
     }
 
-    // Sanitize error message (cap length and remove local file paths or passwords)
-    let sanitizedError = f.error || null;
-    if (sanitizedError && sanitizedError.length > MAX_STRING_LENGTH) {
-      sanitizedError = `${sanitizedError.slice(0, MAX_STRING_LENGTH)}... [TRUNCATED]`;
-    }
+    // Sanitize error message, endpoint, and test name against prompt-injection tags & embedded tokens
+    const sanitizedError = f.error
+      ? sanitizeUntrustedText(f.error, MAX_STRING_LENGTH)
+      : null;
 
     return {
       testCaseId: f.testCaseId,
-      name: f.name,
+      name: sanitizeUntrustedText(f.name, 160),
       method: f.method,
-      endpoint: f.endpoint,
+      endpoint: sanitizeUntrustedText(f.endpoint, 250),
       expectedStatus: f.expectedStatus,
       actualStatus: f.actualStatus,
       category: f.category,
