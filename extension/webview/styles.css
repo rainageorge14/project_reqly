@@ -1,8 +1,164 @@
+/* ==========================================================================
+   Reqly 2.0 Webview Design System
+   VS Code Theme Variable Native (Dark, Light & High Contrast)
+   ========================================================================== */
+
 :root {
   color-scheme: light dark;
+
+  /* Core Surfaces */
+  --reqly-bg-editor: var(--vscode-editor-background, #1e1e1e);
+  --reqly-bg-sidebar: var(--vscode-sideBar-background, var(--vscode-editor-background, #252526));
+  --reqly-bg-card: var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06));
+  --reqly-bg-header: var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.08));
+  --reqly-bg-subtle: var(--vscode-textBlockQuote-background, rgba(128, 128, 128, 0.08));
+  --reqly-bg-code: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.11));
+  --reqly-bg-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+  --reqly-bg-active: var(--vscode-list-activeSelectionBackground, rgba(14, 99, 156, 0.24));
+  --reqly-fg-active: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+
+  /* Typography & Borders */
+  --reqly-fg: var(--vscode-foreground, #cccccc);
+  --reqly-fg-muted: var(--vscode-descriptionForeground, #8c8c8c);
+  --reqly-link: var(--vscode-textLink-foreground, #3794ff);
+  --reqly-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.28));
+  --reqly-border-subtle: var(--vscode-widget-border, rgba(128, 128, 128, 0.18));
+  --reqly-focus: var(--vscode-focusBorder, #007fd4);
+  --reqly-invalid-border: var(--vscode-inputValidation-errorBorder, #f14c4c);
+
+  /* Controls */
+  --reqly-input-bg: var(--vscode-input-background, #2d2d30);
+  --reqly-input-fg: var(--vscode-input-foreground, var(--vscode-foreground));
+  --reqly-input-border: var(--vscode-input-border, rgba(128, 128, 128, 0.36));
+  --reqly-input-placeholder: var(--vscode-input-placeholderForeground, var(--vscode-descriptionForeground));
+  --reqly-dropdown-bg: var(--vscode-dropdown-background, var(--vscode-input-background));
+  --reqly-dropdown-fg: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+  --reqly-dropdown-border: var(--vscode-dropdown-border, var(--reqly-input-border));
+  --reqly-btn-bg: var(--vscode-button-background, #0e639c);
+  --reqly-btn-fg: var(--vscode-button-foreground, #ffffff);
+  --reqly-btn-hover: var(--vscode-button-hoverBackground, #1177bb);
+  --reqly-btn2-bg: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.18));
+  --reqly-btn2-fg: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  --reqly-btn2-hover: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.28));
+
+  /* Brand Logo Plate — keeps metallic silver-white Reqly R crisp on any background */
+  --reqly-logo-bg: var(--vscode-editorWidget-background, #181c22);
+  --reqly-logo-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+
+  /* Status Palette (Dark theme calibrated defaults) */
+  --reqly-ok-fg: var(--vscode-charts-green, #4ec982);
+  --reqly-ok-bg: rgba(34, 197, 94, 0.14);
+  --reqly-ok-border: rgba(34, 197, 94, 0.38);
+
+  --reqly-warn-fg: var(--vscode-editorWarning-foreground, #cca700);
+  --reqly-warn-bg: rgba(234, 179, 8, 0.14);
+  --reqly-warn-border: rgba(234, 179, 8, 0.4);
+
+  --reqly-err-fg: var(--vscode-errorForeground, #f48771);
+  --reqly-err-bg: rgba(239, 68, 68, 0.14);
+  --reqly-err-border: rgba(239, 68, 68, 0.4);
+
+  --reqly-info-fg: var(--vscode-editorInfo-foreground, var(--vscode-charts-blue, #3794ff));
+  --reqly-info-bg: rgba(59, 130, 246, 0.14);
+  --reqly-info-border: rgba(59, 130, 246, 0.38);
+
+  /* Method Palette (Dark defaults) */
+  --reqly-method-get-fg: var(--vscode-charts-blue, #60a5fa);
+  --reqly-method-get-bg: rgba(59, 130, 246, 0.16);
+  --reqly-method-post-fg: var(--vscode-charts-green, #4ade80);
+  --reqly-method-post-bg: rgba(34, 197, 94, 0.16);
+  --reqly-method-put-fg: var(--vscode-charts-orange, #fb923c);
+  --reqly-method-put-bg: rgba(249, 115, 22, 0.16);
+  --reqly-method-patch-fg: var(--vscode-charts-yellow, #facc15);
+  --reqly-method-patch-bg: rgba(234, 179, 8, 0.16);
+  --reqly-method-delete-fg: var(--vscode-charts-red, #f87171);
+  --reqly-method-delete-bg: rgba(239, 68, 68, 0.16);
+  --reqly-method-other-fg: var(--vscode-charts-purple, #c084fc);
+  --reqly-method-other-bg: rgba(168, 85, 247, 0.16);
+
+  /* Scale Tokens */
+  --reqly-space-1: 4px;
+  --reqly-space-2: 6px;
+  --reqly-space-3: 10px;
+  --reqly-space-4: 14px;
+  --reqly-radius-sm: 3px;
+  --reqly-radius-md: 5px;
+  --reqly-radius-lg: 6px;
+  --reqly-control-h: 28px;
+  --reqly-control-h-sm: 24px;
+  --reqly-text-xs: 11px;
+  --reqly-text-sm: 12px;
+  --reqly-text-base: 13px;
 }
 
-* {
+/* Light theme calibration for stronger text legibility (AA contrast targets) */
+body.vscode-light,
+body.vscode-high-contrast-light {
+  --reqly-logo-bg: #181c24;
+  --reqly-logo-border: var(--vscode-contrastBorder, rgba(15, 23, 42, 0.28));
+
+  --reqly-bg-card: var(--vscode-editorWidget-background, #f8f9fa);
+  --reqly-bg-subtle: rgba(15, 23, 42, 0.04);
+  --reqly-bg-code: var(--vscode-textCodeBlock-background, rgba(15, 23, 42, 0.05));
+
+  --reqly-ok-fg: #146c38;
+  --reqly-ok-bg: rgba(22, 163, 74, 0.11);
+  --reqly-ok-border: rgba(22, 163, 74, 0.34);
+
+  --reqly-warn-fg: #92400e;
+  --reqly-warn-bg: rgba(217, 119, 6, 0.11);
+  --reqly-warn-border: rgba(217, 119, 6, 0.36);
+
+  --reqly-err-fg: var(--vscode-errorForeground, #b91c1c);
+  --reqly-err-bg: rgba(220, 38, 38, 0.1);
+  --reqly-err-border: rgba(220, 38, 38, 0.34);
+
+  --reqly-info-fg: #1d4ed8;
+  --reqly-info-bg: rgba(37, 99, 235, 0.1);
+  --reqly-info-border: rgba(37, 99, 235, 0.32);
+
+  --reqly-method-get-fg: #1d4ed8;
+  --reqly-method-get-bg: rgba(37, 99, 235, 0.12);
+  --reqly-method-post-fg: #15803d;
+  --reqly-method-post-bg: rgba(22, 163, 74, 0.12);
+  --reqly-method-put-fg: #c2410c;
+  --reqly-method-put-bg: rgba(234, 88, 12, 0.12);
+  --reqly-method-patch-fg: #854d0e;
+  --reqly-method-patch-bg: rgba(202, 138, 4, 0.14);
+  --reqly-method-delete-fg: #b91c1c;
+  --reqly-method-delete-bg: rgba(220, 38, 38, 0.12);
+  --reqly-method-other-fg: #6d28d9;
+  --reqly-method-other-bg: rgba(124, 58, 237, 0.12);
+}
+
+/* High Contrast explicit boundaries */
+body.vscode-high-contrast,
+body.vscode-high-contrast-light {
+  --reqly-border: var(--vscode-contrastBorder, currentColor);
+  --reqly-border-subtle: var(--vscode-contrastBorder, currentColor);
+  --reqly-logo-border: var(--vscode-contrastBorder, currentColor);
+}
+
+body.vscode-high-contrast .reqly-pill,
+body.vscode-high-contrast .status-pill,
+body.vscode-high-contrast .status-pill-sm,
+body.vscode-high-contrast .btn-primary,
+body.vscode-high-contrast .btn-secondary,
+body.vscode-high-contrast-light .reqly-pill,
+body.vscode-high-contrast-light .status-pill,
+body.vscode-high-contrast-light .status-pill-sm,
+body.vscode-high-contrast-light .btn-primary,
+body.vscode-high-contrast-light .btn-secondary {
+  border-color: var(--vscode-contrastBorder, currentColor);
+}
+
+/* ==========================================================================
+   Base Reset & Typography
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
@@ -10,83 +166,217 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background-color: var(--vscode-sideBar-background, var(--vscode-editor-background));
-  color: var(--vscode-foreground);
+  background-color: var(--reqly-bg-sidebar);
+  color: var(--reqly-fg);
   font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-  font-size: var(--vscode-font-size, 13px);
+  font-size: var(--vscode-font-size, var(--reqly-text-base));
   line-height: 1.45;
+  overflow-x: hidden;
 }
 
 .mono {
   font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.flex-1 {
+  flex: 1 1 auto;
 }
 
 .loading-shell {
   padding: 16px;
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
+  color: var(--reqly-fg-muted);
+  font-size: var(--reqly-text-sm);
 }
 
-/* Shared Inputs & Buttons */
+/* Theme-Adaptive Logo Container */
+.reqly-logo-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background-color: var(--reqly-logo-bg);
+  border: 1px solid var(--reqly-logo-border);
+  border-radius: var(--reqly-radius-md);
+  line-height: 0;
+}
+
+.reqly-logo-frame-sm {
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+}
+
+.reqly-logo-frame-md {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  border-radius: var(--reqly-radius-lg);
+}
+
+.reqly-logo-sm,
+.reqly-logo-md {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* ==========================================================================
+   Standardized Inputs, Selects, Checkboxes & Buttons
+   ========================================================================== */
+
+.dashboard-shell input:not([type="checkbox"]):not([type="radio"]),
+.dashboard-shell textarea,
+.sidebar-shell input:not([type="checkbox"]):not([type="radio"]),
+.sidebar-shell textarea,
 .reqly-input,
-.reqly-select,
 .reqly-textarea {
   width: 100%;
-  background-color: var(--vscode-input-background);
-  color: var(--vscode-input-foreground);
-  border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.35));
-  border-radius: 4px;
-  padding: 5px 8px;
+  min-width: 0;
+  min-height: var(--reqly-control-h);
+  background-color: var(--reqly-input-bg);
+  color: var(--reqly-input-fg);
+  border: 1px solid var(--reqly-input-border);
+  border-radius: var(--reqly-radius-md);
+  padding: 4px 8px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--reqly-text-sm);
+  line-height: 1.35;
+}
+
+.dashboard-shell select,
+.sidebar-shell select,
+.reqly-select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--reqly-control-h);
+  background-color: var(--reqly-dropdown-bg);
+  color: var(--reqly-dropdown-fg);
+  border: 1px solid var(--reqly-dropdown-border);
+  border-radius: var(--reqly-radius-md);
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: var(--reqly-text-sm);
+  line-height: 1.35;
+}
+
+.reqly-select {
+  width: 100%;
+}
+
+.dashboard-shell input::placeholder,
+.dashboard-shell textarea::placeholder,
+.sidebar-shell input::placeholder,
+.sidebar-shell textarea::placeholder,
+.reqly-input::placeholder,
+.reqly-textarea::placeholder {
+  color: var(--reqly-input-placeholder);
+  opacity: 0.9;
+}
+
+.input-compact {
+  width: 96px !important;
+  min-height: var(--reqly-control-h-sm);
 }
 
 .reqly-textarea {
   resize: vertical;
   min-height: 140px;
+  padding: 7px 9px;
 }
 
-.reqly-input:focus-visible,
-.reqly-select:focus-visible,
-.reqly-textarea:focus-visible,
+input[type="checkbox"].reqly-checkbox,
+.checkbox-inline input[type="checkbox"],
+.kv-row input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--vscode-checkbox-selectBackground, var(--reqly-btn-bg));
+  cursor: pointer;
+}
+
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--reqly-text-sm);
+  color: var(--reqly-fg);
+  cursor: pointer;
+}
+
+.inline-number-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--reqly-text-sm);
+  color: var(--reqly-fg);
+  flex-wrap: wrap;
+}
+
+.dashboard-shell input:focus-visible,
+.dashboard-shell select:focus-visible,
+.dashboard-shell textarea:focus-visible,
+.dashboard-shell summary:focus-visible,
+.sidebar-shell input:focus-visible,
+.sidebar-shell select:focus-visible,
+.sidebar-shell textarea:focus-visible,
 button:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
+  outline: 2px solid var(--reqly-focus);
   outline-offset: 1px;
 }
 
+.reqly-input:disabled,
+.reqly-select:disabled,
+.reqly-textarea:disabled,
+.dashboard-shell input:disabled,
+.dashboard-shell select:disabled,
+.dashboard-shell textarea:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .input-invalid {
-  border-color: var(--vscode-inputValidation-errorBorder, #e51400);
+  border-color: var(--reqly-invalid-border) !important;
 }
 
 .btn-primary,
 .btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: var(--reqly-control-h);
   border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 6px 12px;
+  border-radius: var(--reqly-radius-md);
+  padding: 5px 12px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--reqly-text-sm);
   font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .btn-primary {
-  background-color: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
+  background-color: var(--reqly-btn-bg);
+  color: var(--reqly-btn-fg);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background-color: var(--vscode-button-hoverBackground);
+  background-color: var(--reqly-btn-hover);
 }
 
 .btn-secondary {
-  background-color: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.2));
-  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-  border-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  background-color: var(--reqly-btn2-bg);
+  color: var(--reqly-btn2-fg);
+  border-color: var(--reqly-border);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background-color: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.3));
+  background-color: var(--reqly-btn2-hover);
 }
 
 .btn-primary:disabled,
@@ -96,174 +386,249 @@ button:focus-visible {
 }
 
 .btn-compact {
-  padding: 5px 9px;
+  min-height: 26px;
+  padding: 4px 9px;
   font-size: 11.5px;
 }
 
 .btn-xs {
+  min-height: var(--reqly-control-h-sm);
   padding: 3px 8px;
-  font-size: 11px;
+  font-size: var(--reqly-text-xs);
 }
 
 .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   background: transparent;
-  border: none;
-  color: var(--vscode-descriptionForeground);
+  border: 1px solid transparent;
+  color: var(--reqly-fg-muted);
   cursor: pointer;
   font-size: 15px;
   line-height: 1;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 2px 5px;
+  border-radius: var(--reqly-radius-md);
 }
 
-.btn-icon:hover {
-  background-color: var(--vscode-list-hoverBackground);
-  color: var(--vscode-foreground);
+.btn-icon:hover:not(:disabled) {
+  background-color: var(--reqly-bg-hover);
+  color: var(--reqly-fg);
 }
 
-.flex-1 {
-  flex: 1 1 auto;
-}
+/* ==========================================================================
+   Badges, Status Pills & HTTP Method Indicators
+   ========================================================================== */
 
-/* Badges & Pills */
 .reqly-pill,
 .status-pill,
 .status-pill-sm {
   display: inline-flex;
   align-items: center;
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 11px;
+  gap: 4px;
+  border-radius: var(--reqly-radius-md);
+  border: 1px solid transparent;
+  padding: 2px 7px;
+  font-size: var(--reqly-text-xs);
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.3;
   white-space: nowrap;
   flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .badge-neutral {
-  background-color: var(--vscode-badge-background, rgba(128, 128, 128, 0.2));
-  color: var(--vscode-badge-foreground, var(--vscode-foreground));
+  background-color: var(--vscode-badge-background, var(--reqly-bg-subtle));
+  color: var(--vscode-badge-foreground, var(--reqly-fg));
+  border-color: var(--reqly-border-subtle);
 }
 
 .badge-info {
-  background-color: rgba(59, 130, 246, 0.16);
-  color: var(--vscode-charts-blue, #3b82f6);
-  border: 1px solid rgba(59, 130, 246, 0.35);
+  background-color: var(--reqly-info-bg);
+  color: var(--reqly-info-fg);
+  border-color: var(--reqly-info-border);
 }
 
 .badge-ok,
 .status-2xx {
-  background-color: rgba(34, 197, 94, 0.15);
-  color: var(--vscode-charts-green, #22c55e);
-  border: 1px solid rgba(34, 197, 94, 0.35);
+  background-color: var(--reqly-ok-bg);
+  color: var(--reqly-ok-fg);
+  border-color: var(--reqly-ok-border);
 }
 
 .badge-warn,
 .status-3xx {
-  background-color: rgba(234, 179, 8, 0.16);
-  color: var(--vscode-editorWarning-foreground, #eab308);
-  border: 1px solid rgba(234, 179, 8, 0.35);
+  background-color: var(--reqly-warn-bg);
+  color: var(--reqly-warn-fg);
+  border-color: var(--reqly-warn-border);
 }
 
 .badge-error,
+.badge-fail,
 .status-4xx,
 .status-5xx {
-  background-color: rgba(239, 68, 68, 0.16);
-  color: var(--vscode-errorForeground, #ef4444);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background-color: var(--reqly-err-bg);
+  color: var(--reqly-err-fg);
+  border-color: var(--reqly-err-border);
 }
 
 .method-badge {
   display: inline-flex;
+  align-items: center;
   justify-content: center;
-  min-width: 48px;
-  padding: 1px 5px;
-  border-radius: 3px;
+  min-width: 50px;
+  padding: 2px 6px;
+  border-radius: var(--reqly-radius-sm);
+  border: 1px solid transparent;
   font-family: var(--vscode-editor-font-family, monospace);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   flex-shrink: 0;
 }
 
 .method-get {
-  background-color: rgba(59, 130, 246, 0.16);
-  color: var(--vscode-charts-blue, #3b82f6);
+  background-color: var(--reqly-method-get-bg);
+  color: var(--reqly-method-get-fg);
 }
 .method-post {
-  background-color: rgba(34, 197, 94, 0.16);
-  color: var(--vscode-charts-green, #22c55e);
+  background-color: var(--reqly-method-post-bg);
+  color: var(--reqly-method-post-fg);
 }
 .method-put {
-  background-color: rgba(249, 115, 22, 0.16);
-  color: var(--vscode-charts-orange, #f97316);
+  background-color: var(--reqly-method-put-bg);
+  color: var(--reqly-method-put-fg);
 }
 .method-patch {
-  background-color: rgba(234, 179, 8, 0.16);
-  color: var(--vscode-charts-yellow, #eab308);
+  background-color: var(--reqly-method-patch-bg);
+  color: var(--reqly-method-patch-fg);
 }
 .method-delete {
-  background-color: rgba(239, 68, 68, 0.16);
-  color: var(--vscode-charts-red, #ef4444);
+  background-color: var(--reqly-method-delete-bg);
+  color: var(--reqly-method-delete-fg);
 }
 .method-head,
 .method-options {
-  background-color: rgba(168, 85, 247, 0.16);
-  color: var(--vscode-charts-purple, #a855f7);
+  background-color: var(--reqly-method-other-bg);
+  color: var(--reqly-method-other-fg);
 }
 
-/* Inline Notices */
-.inline-notice {
-  margin: 6px 0;
-  padding: 6px 8px;
-  border-radius: 4px;
+/* ==========================================================================
+   Notices, Hints, Empty States & Diagnostic Lists
+   ========================================================================== */
+
+.inline-notice,
+.notice-box {
+  margin: 4px 0;
+  padding: 7px 10px;
+  border-radius: var(--reqly-radius-md);
   font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.notice-box {
+  background-color: var(--reqly-warn-bg);
+  color: var(--reqly-fg);
+  border: 1px solid var(--reqly-warn-border);
 }
 
 .notice-muted {
-  background-color: rgba(128, 128, 128, 0.1);
-  color: var(--vscode-descriptionForeground);
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  background-color: var(--reqly-bg-subtle);
+  color: var(--reqly-fg-muted);
+  border: 1px solid var(--reqly-border-subtle);
 }
 
 .notice-warn {
-  background-color: rgba(234, 179, 8, 0.12);
-  color: var(--vscode-foreground);
-  border: 1px solid rgba(234, 179, 8, 0.4);
+  background-color: var(--reqly-warn-bg);
+  color: var(--reqly-fg);
+  border: 1px solid var(--reqly-warn-border);
 }
 
 .notice-error {
-  background-color: rgba(239, 68, 68, 0.12);
-  color: var(--vscode-errorForeground, #ef4444);
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background-color: var(--reqly-err-bg);
+  color: var(--reqly-err-fg);
+  border: 1px solid var(--reqly-err-border);
+}
+
+.field-hint {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--reqly-fg-muted);
+  overflow-wrap: anywhere;
 }
 
 .field-error {
   margin: 4px 0 0;
-  font-size: 11px;
-  color: var(--vscode-errorForeground, #ef4444);
+  font-size: 11.5px;
+  color: var(--reqly-err-fg);
+  overflow-wrap: anywhere;
 }
 
 .text-error {
-  color: var(--vscode-errorForeground, #ef4444);
+  color: var(--reqly-err-fg);
 }
 
 .text-muted {
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
 }
 
 .empty-hint {
   margin: 8px 0;
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--reqly-text-sm);
+  color: var(--reqly-fg-muted);
 }
 
-/* Sidebar Layout (tuned for ~260px and narrower) */
+.empty-state {
+  padding: 20px 14px;
+  text-align: center;
+  border: 1px dashed var(--reqly-border);
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-bg-subtle);
+  color: var(--reqly-fg-muted);
+  font-size: var(--reqly-text-sm);
+}
+
+.empty-state p {
+  margin: 4px 0;
+}
+
+.diagnostic-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.diagnostic-line {
+  padding: 5px 8px;
+  border-radius: var(--reqly-radius-sm);
+  border: 1px solid var(--reqly-border-subtle);
+  background-color: var(--reqly-bg-subtle);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
+   Sidebar Layout (220px - 320px responsive)
+   ========================================================================== */
+
 .sidebar-shell {
   display: flex;
   flex-direction: column;
-  padding: 8px;
+  padding: 10px 8px;
   gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .sidebar-header {
@@ -271,8 +636,10 @@ button:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--reqly-border);
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
 .sidebar-brand {
@@ -286,24 +653,48 @@ button:focus-visible {
   display: flex;
   align-items: baseline;
   gap: 5px;
+  min-width: 0;
 }
 
 .sidebar-title {
-  font-size: 13px;
+  font-size: var(--reqly-text-base);
   font-weight: 600;
 }
 
 .sidebar-version {
   font-size: 10.5px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
+}
+
+.sidebar-quick-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--reqly-border);
+}
+
+.sidebar-quick-nav button {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-quick-nav .nav-active {
+  background-color: var(--reqly-bg-active);
+  color: var(--reqly-fg-active);
+  border-color: var(--reqly-focus);
+  font-weight: 600;
 }
 
 .sidebar-section {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--reqly-border);
+  min-width: 0;
 }
 
 .section-header-row {
@@ -312,30 +703,33 @@ button:focus-visible {
   justify-content: space-between;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .section-label {
-  font-size: 11px;
+  font-size: var(--reqly-text-xs);
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--vscode-descriptionForeground);
+  letter-spacing: 0.05em;
+  color: var(--reqly-fg-muted);
 }
 
 .action-row {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .scan-progress-text {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--reqly-text-xs);
+  color: var(--reqly-fg-muted);
 }
 
 .env-input-group {
   display: flex;
   gap: 4px;
+  min-width: 0;
 }
 
 .diagnostics-block {
@@ -345,10 +739,14 @@ button:focus-visible {
 .link-toggle {
   background: none;
   border: none;
-  padding: 0;
-  color: var(--vscode-textLink-foreground, #3b82f6);
-  font-size: 11px;
+  padding: 2px 0;
+  color: var(--reqly-link);
+  font-size: var(--reqly-text-xs);
   cursor: pointer;
+}
+
+.link-toggle:hover {
+  text-decoration: underline;
 }
 
 .diagnostics-list {
@@ -363,10 +761,12 @@ button:focus-visible {
 }
 
 .diag-item {
-  padding: 4px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
-  font-size: 11px;
+  padding: 5px 7px;
+  border-radius: var(--reqly-radius-md);
+  border: 1px solid var(--reqly-border);
+  background-color: var(--reqly-bg-subtle);
+  font-size: var(--reqly-text-xs);
+  overflow-wrap: anywhere;
 }
 
 .diag-meta {
@@ -384,13 +784,14 @@ button:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
 }
 
 .sidebar-endpoints {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .filter-pills {
@@ -401,31 +802,38 @@ button:focus-visible {
 
 .filter-pill {
   background-color: transparent;
-  color: var(--vscode-descriptionForeground);
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.3));
-  border-radius: 4px;
-  padding: 2px 6px;
-  font-size: 10.5px;
+  color: var(--reqly-fg-muted);
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-md);
+  padding: 3px 7px;
+  font-size: var(--reqly-text-xs);
   font-weight: 500;
   cursor: pointer;
 }
 
+.filter-pill:hover {
+  background-color: var(--reqly-bg-hover);
+  color: var(--reqly-fg);
+}
+
 .filter-pill-active {
-  background-color: var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.2));
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
-  border-color: var(--vscode-focusBorder, #3b82f6);
+  background-color: var(--reqly-bg-active);
+  color: var(--reqly-fg-active);
+  border-color: var(--reqly-focus);
+  font-weight: 600;
 }
 
 .endpoint-groups {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .endpoint-group-header {
-  font-size: 11px;
+  font-size: var(--reqly-text-xs);
   font-weight: 600;
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
   margin-bottom: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -436,6 +844,7 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
 }
 
 .endpoint-row {
@@ -443,23 +852,24 @@ button:focus-visible {
   flex-direction: column;
   gap: 3px;
   width: 100%;
+  min-width: 0;
   text-align: left;
   padding: 6px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--reqly-radius-md);
   background-color: transparent;
-  color: var(--vscode-foreground);
+  color: var(--reqly-fg);
   cursor: pointer;
 }
 
 .endpoint-row:hover {
-  background-color: var(--vscode-list-hoverBackground);
+  background-color: var(--reqly-bg-hover);
 }
 
 .endpoint-row-selected {
-  background-color: var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.18));
-  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
-  border-color: var(--vscode-focusBorder, rgba(59, 130, 246, 0.5));
+  background-color: var(--reqly-bg-active);
+  color: var(--reqly-fg-active);
+  border-color: var(--reqly-focus);
 }
 
 .endpoint-row-top {
@@ -475,17 +885,19 @@ button:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1 1 auto;
+  min-width: 0;
 }
 
 .endpoint-warn-dot {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
-  background-color: rgba(234, 179, 8, 0.25);
-  color: var(--vscode-editorWarning-foreground, #eab308);
+  background-color: var(--reqly-warn-bg);
+  border: 1px solid var(--reqly-warn-border);
+  color: var(--reqly-warn-fg);
   font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
@@ -500,42 +912,49 @@ button:focus-visible {
 }
 
 .source-tag {
-  border-radius: 3px;
-  padding: 0 4px;
+  border-radius: var(--reqly-radius-sm);
+  padding: 1px 5px;
   font-size: 10px;
+  font-weight: 500;
   flex-shrink: 0;
 }
 
 .source-confirmed {
-  background-color: rgba(34, 197, 94, 0.15);
-  color: var(--vscode-charts-green, #22c55e);
+  background-color: var(--reqly-ok-bg);
+  color: var(--reqly-ok-fg);
 }
 
 .source-inferred {
-  background-color: rgba(234, 179, 8, 0.15);
-  color: var(--vscode-editorWarning-foreground, #eab308);
+  background-color: var(--reqly-warn-bg);
+  color: var(--reqly-warn-fg);
 }
 
 .source-multi {
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
   flex-shrink: 0;
 }
 
 .endpoint-file {
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
-/* Dashboard Layout */
+/* ==========================================================================
+   Main Dashboard Layout (480px - 1440px responsive)
+   ========================================================================== */
+
 .dashboard-shell {
-  background-color: var(--vscode-editor-background);
+  background-color: var(--reqly-bg-editor);
   min-height: 100vh;
-  padding: 14px 16px;
+  padding: 14px 16px 24px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .dashboard-header {
@@ -545,31 +964,35 @@ button:focus-visible {
   gap: 12px;
   flex-wrap: wrap;
   padding-bottom: 10px;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
+  border-bottom: 1px solid var(--reqly-border);
 }
 
 .dashboard-brand {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 
 .dashboard-title {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  line-height: 1.25;
 }
 
 .dashboard-subtitle {
-  margin: 1px 0 0;
+  margin: 2px 0 0;
   font-size: 11.5px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
+  overflow-wrap: anywhere;
 }
 
 .dashboard-header-meta {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .global-error-banner {
@@ -577,21 +1000,73 @@ button:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px;
-  border-radius: 4px;
-  background-color: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: var(--vscode-errorForeground, #ef4444);
-  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-err-bg);
+  border: 1px solid var(--reqly-err-border);
+  color: var(--reqly-err-fg);
+  font-size: var(--reqly-text-sm);
+  overflow-wrap: anywhere;
 }
 
+.phase3f-job-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Top Section Tabs */
+.subtabs-bar {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--reqly-border);
+  background-color: var(--reqly-bg-header);
+  padding: 0 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.dashboard-section-tabs {
+  border-radius: var(--reqly-radius-lg) var(--reqly-radius-lg) 0 0;
+  border: 1px solid var(--reqly-border);
+}
+
+.subtab-btn {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--reqly-fg-muted);
+  padding: 8px 11px;
+  font-family: inherit;
+  font-size: var(--reqly-text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.subtab-btn:hover {
+  color: var(--reqly-fg);
+}
+
+.subtab-active {
+  color: var(--reqly-fg);
+  font-weight: 600;
+  border-bottom-color: var(--reqly-focus);
+}
+
+/* Request Builder Toolbar */
 .request-toolbar-card {
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
-  border-radius: 6px;
-  padding: 10px;
+  background-color: var(--reqly-bg-card);
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-lg);
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .selected-endpoint-banner {
@@ -600,55 +1075,68 @@ button:focus-visible {
   gap: 8px;
   flex-wrap: wrap;
   font-size: 11.5px;
+  min-width: 0;
 }
 
 .endpoint-summary-text {
-  color: var(--vscode-foreground);
+  color: var(--reqly-fg);
   font-weight: 500;
 }
 
 .endpoint-provenance {
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
   margin-left: auto;
+  overflow-wrap: anywhere;
 }
 
 .request-bar {
   display: flex;
   gap: 6px;
-  align-items: center;
+  align-items: stretch;
+  flex-wrap: wrap;
 }
 
 .method-select {
-  width: 106px;
-  flex-shrink: 0;
+  width: 106px !important;
+  flex: 0 0 106px;
   font-weight: 600;
 }
 
 .path-input {
-  flex: 1 1 auto;
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .send-button {
-  min-width: 78px;
+  min-width: 84px;
+  flex-shrink: 0;
 }
 
 .resolved-preview-row {
   display: flex;
   gap: 6px;
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground);
+  font-size: var(--reqly-text-xs);
+  color: var(--reqly-fg-muted);
   overflow-x: auto;
+  align-items: baseline;
 }
 
 .preview-label {
   flex-shrink: 0;
+  font-weight: 600;
 }
 
+.preview-url {
+  white-space: nowrap;
+}
+
+/* Split Request & Response Panes */
 .dashboard-split {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   flex: 1 1 auto;
+  min-width: 0;
 }
 
 @media (min-width: 860px) {
@@ -659,53 +1147,46 @@ button:focus-visible {
 }
 
 .dashboard-pane {
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
-  border-radius: 6px;
+  background-color: var(--reqly-bg-card);
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-lg);
   min-width: 0;
   overflow: hidden;
 }
 
-.subtabs-bar {
+/* Stacked dashboard panes (Tests, Security, AI) get consistent internal padding */
+.phase3f-stack {
   display: flex;
-  gap: 2px;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
-  padding: 0 8px;
-  overflow-x: auto;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
-.subtab-btn {
-  background: transparent;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: var(--vscode-descriptionForeground);
-  padding: 7px 10px;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.subtab-btn:hover {
-  color: var(--vscode-foreground);
-}
-
-.subtab-active {
-  color: var(--vscode-foreground);
-  border-bottom-color: var(--vscode-focusBorder, #3b82f6);
-}
-
-.editor-pane {
-  padding: 10px 12px;
+.phase3f-stack > .dashboard-pane {
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.phase3f-stack > .dashboard-pane > .subtabs-bar:first-child {
+  margin: -12px -14px 4px -14px;
+  padding: 0 10px;
+}
+
+.editor-pane {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
 
 .editor-subsection {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .subsection-header-row {
@@ -717,7 +1198,7 @@ button:focus-visible {
 }
 
 .subsection-title {
-  font-size: 12px;
+  font-size: var(--reqly-text-sm);
   font-weight: 600;
 }
 
@@ -725,6 +1206,7 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .kv-row {
@@ -734,13 +1216,23 @@ button:focus-visible {
   align-items: center;
 }
 
+@media (max-width: 480px) {
+  .kv-row {
+    grid-template-columns: 18px minmax(0, 1fr) 26px;
+  }
+  .kv-row input[type="text"]:nth-of-type(3) {
+    grid-column: 2 / 3;
+  }
+}
+
 .path-param-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
-  border-radius: 4px;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--reqly-border-subtle);
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-bg-subtle);
 }
 
 .path-param-meta {
@@ -748,6 +1240,7 @@ button:focus-visible {
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
+  flex-wrap: wrap;
 }
 
 .param-name {
@@ -755,7 +1248,7 @@ button:focus-visible {
 }
 
 .param-type {
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
   margin-left: auto;
 }
 
@@ -772,7 +1265,7 @@ button:focus-visible {
 .body-footer-row {
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: var(--reqly-text-xs);
   flex-wrap: wrap;
   gap: 6px;
 }
@@ -785,19 +1278,27 @@ button:focus-visible {
 
 .auth-apikey-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+}
+
+@media (min-width: 520px) {
+  .auth-apikey-grid {
+    grid-template-columns: minmax(0, 1fr) 160px;
+  }
 }
 
 .form-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .field-label {
   font-size: 11.5px;
-  color: var(--vscode-descriptionForeground);
+  font-weight: 500;
+  color: var(--reqly-fg-muted);
 }
 
 .auth-secret-status-row {
@@ -807,37 +1308,44 @@ button:focus-visible {
   flex-wrap: wrap;
 }
 
-/* Response Viewer */
+/* ==========================================================================
+   Response Viewer
+   ========================================================================== */
+
 .response-section {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .response-empty {
-  padding: 24px 16px;
+  padding: 28px 16px;
   text-align: center;
-  color: var(--vscode-descriptionForeground);
-  font-size: 12px;
+  color: var(--reqly-fg-muted);
+  font-size: var(--reqly-text-sm);
 }
 
 .response-error-card {
   margin: 12px;
   padding: 10px 12px;
-  border-radius: 4px;
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  background-color: rgba(239, 68, 68, 0.1);
+  border-radius: var(--reqly-radius-md);
+  border: 1px solid var(--reqly-err-border);
+  background-color: var(--reqly-err-bg);
 }
 
 .response-error-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 6px;
 }
 
 .response-error-message {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--reqly-text-sm);
+  overflow-wrap: anywhere;
 }
 
 .response-summary-bar {
@@ -846,13 +1354,13 @@ button:focus-visible {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--reqly-border);
 }
 
 .metric-item {
   font-size: 11.5px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
 }
 
 .response-body-container {
@@ -860,17 +1368,19 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .response-pre {
   margin: 0;
-  padding: 8px 10px;
-  border-radius: 4px;
-  background-color: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.1));
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  padding: 9px 10px;
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-bg-code);
+  border: 1px solid var(--reqly-border);
   max-height: 460px;
   overflow: auto;
   font-size: 11.5px;
+  line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -890,24 +1400,27 @@ button:focus-visible {
 .reqly-table th,
 .reqly-table td {
   text-align: left;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--reqly-border-subtle);
   vertical-align: top;
   word-break: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .reqly-table th {
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
   font-weight: 600;
   white-space: nowrap;
 }
 
-/* History List */
+/* ==========================================================================
+   History Lists
+   ========================================================================== */
+
 .history-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   max-height: 420px;
   overflow-y: auto;
 }
@@ -915,19 +1428,20 @@ button:focus-visible {
 .history-row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   width: 100%;
+  min-width: 0;
   text-align: left;
-  padding: 6px 8px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
-  border-radius: 4px;
+  padding: 7px 9px;
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-md);
   background-color: transparent;
-  color: var(--vscode-foreground);
+  color: var(--reqly-fg);
   cursor: pointer;
 }
 
 .history-row:hover {
-  background-color: var(--vscode-list-hoverBackground);
+  background-color: var(--reqly-bg-hover);
 }
 
 .history-row-top {
@@ -935,6 +1449,7 @@ button:focus-visible {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .history-url {
@@ -943,6 +1458,7 @@ button:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1 1 auto;
+  min-width: 0;
 }
 
 .history-row-meta {
@@ -950,49 +1466,24 @@ button:focus-visible {
   flex-wrap: wrap;
   gap: 8px;
   font-size: 10.5px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
 }
 
 .history-row-active {
-  border-color: var(--vscode-focusBorder);
-  background-color: var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.14));
+  border-color: var(--reqly-focus);
+  background-color: var(--reqly-bg-active);
+  color: var(--reqly-fg-active);
 }
 
-.badge-fail {
-  background-color: rgba(241, 76, 76, 0.18);
-  color: var(--vscode-errorForeground, #f14c4c);
+.history-row-active .history-row-meta,
+.history-row-active .field-hint {
+  color: var(--reqly-fg-active);
+  opacity: 0.9;
 }
 
-/* Sidebar Quick Nav & Phase 3F Dashboard Sections */
-.sidebar-quick-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
-}
-
-.sidebar-quick-nav .nav-active {
-  border-color: var(--vscode-focusBorder);
-  font-weight: 600;
-}
-
-.dashboard-section-tabs {
-  margin-bottom: 2px;
-}
-
-.phase3f-job-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.phase3f-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
+/* ==========================================================================
+   Tests, Security & AI Section Shared Layout
+   ========================================================================== */
 
 .pane-header-row {
   display: flex;
@@ -1000,12 +1491,12 @@ button:focus-visible {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 8px;
+  min-width: 0;
 }
 
 .section-heading {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--reqly-text-base);
   font-weight: 600;
 }
 
@@ -1014,6 +1505,7 @@ button:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .phase3f-options-bar,
@@ -1023,42 +1515,47 @@ button:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 6px 0;
+  min-width: 0;
 }
 
-.checkbox-inline,
-.inline-number-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+.phase3f-filter-bar > input[type="search"],
+.phase3f-filter-bar > .reqly-input {
+  flex: 1 1 180px;
+  max-width: 280px;
 }
 
-.input-compact {
-  width: 96px;
+.phase3f-filter-bar > select,
+.phase3f-filter-bar > .reqly-select {
+  flex: 0 1 190px;
 }
 
 .phase3f-run-summary,
 .phase3f-policy-box {
-  margin-top: 8px;
-  padding: 8px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.22));
-  border-radius: 4px;
-}
-
-.phase3f-list {
+  padding: 9px 11px;
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-bg-subtle);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.phase3f-card {
-  padding: 8px 10px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.22));
-  border-radius: 4px;
+.phase3f-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 7px;
+  min-width: 0;
+}
+
+.phase3f-card {
+  padding: 9px 11px;
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-bg-editor);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 
 .phase3f-card-row {
@@ -1067,20 +1564,22 @@ button:focus-visible {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
 }
 
 .phase3f-path {
-  font-size: 12px;
-  word-break: break-all;
+  font-size: var(--reqly-text-sm);
+  overflow-wrap: anywhere;
 }
 
 .phase3f-card-sub {
   font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 
 .phase3f-card-details {
-  padding-top: 6px;
-  border-top: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.16));
+  padding-top: 7px;
+  border-top: 1px solid var(--reqly-border-subtle);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1094,15 +1593,16 @@ button:focus-visible {
   gap: 6px;
 }
 
+/* Security Posture & Coverage */
 .security-score-banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 14px;
-  padding: 10px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.24));
-  border-radius: 4px;
-  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-bg-subtle);
 }
 
 .security-score-value {
@@ -1119,14 +1619,14 @@ button:focus-visible {
 .score-denom,
 .score-withheld {
   font-size: 13px;
-  color: var(--vscode-descriptionForeground);
+  color: var(--reqly-fg-muted);
 }
 
 .security-score-meta {
   flex: 1 1 260px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   font-size: 11.5px;
 }
 
@@ -1134,13 +1634,13 @@ button:focus-visible {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 8px;
-  margin-bottom: 8px;
 }
 
 .coverage-card {
-  padding: 8px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
-  border-radius: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--reqly-border);
+  border-radius: var(--reqly-radius-md);
+  background-color: var(--reqly-bg-editor);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1157,8 +1657,8 @@ button:focus-visible {
 .coverage-bar-track {
   height: 5px;
   width: 100%;
-  background-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
-  border-radius: 3px;
+  background-color: var(--reqly-border);
+  border-radius: var(--reqly-radius-sm);
   overflow: hidden;
 }
 
@@ -1169,7 +1669,8 @@ button:focus-visible {
 
 .finding-text {
   margin: 2px 0;
-  font-size: 12px;
+  font-size: var(--reqly-text-sm);
+  overflow-wrap: anywhere;
 }
 
 .pagination-bar {
@@ -1177,7 +1678,7 @@ button:focus-visible {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 4px;
 }
 
 .kv-table-wrapper {
@@ -1187,7 +1688,7 @@ button:focus-visible {
 }
 
 .reqly-table-structured .col-check-endpoint {
-  min-width: 190px;
+  min-width: 180px;
   overflow-wrap: anywhere;
 }
 
@@ -1212,33 +1713,54 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Phase 4E AI Dashboard Styles (VS Code Theme Variable Aware) */
+/* AI Analysis Dashboard */
 .ai-config-grid,
 .ai-consent-meta-grid,
 .ai-result-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  margin-top: 8px;
+}
+
+@media (min-width: 640px) {
+  .ai-config-grid,
+  .ai-consent-meta-grid,
+  .ai-result-grid {
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+}
+
+.ai-input-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ai-input-inline > .reqly-input,
+.ai-input-inline > .reqly-select {
+  flex: 1 1 180px;
 }
 
 .ai-target-card,
 .ai-result-block {
-  padding: 10px;
-  border-radius: 4px;
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
-  background-color: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+  padding: 10px 12px;
+  border-radius: var(--reqly-radius-md);
+  border: 1px solid var(--reqly-border);
+  background-color: var(--reqly-bg-editor);
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .ai-deterministic-box {
-  border-left: 3px solid var(--vscode-textLink-foreground, #3794ff);
+  border-left: 3px solid var(--reqly-info-fg);
 }
 
 .ai-consent-panel {
-  border: 1px solid var(--vscode-focusBorder, rgba(55, 148, 255, 0.45));
+  border: 1px solid var(--reqly-focus);
 }
 
 .ai-json-preview {
@@ -1253,19 +1775,27 @@ button:focus-visible {
 }
 
 .ai-prompt-transparency {
-  margin-top: 6px;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .ai-prompt-transparency summary {
   cursor: pointer;
   user-select: none;
+  padding: 4px 0;
+}
+
+.ai-prompt-transparency summary:hover {
+  color: var(--reqly-fg);
 }
 
 .ai-subheading {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--reqly-text-sm);
   font-weight: 600;
-  color: var(--vscode-foreground);
+  color: var(--reqly-fg);
 }
 
 .ai-prose {
@@ -1281,9 +1811,16 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--reqly-text-sm);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+  }
+}

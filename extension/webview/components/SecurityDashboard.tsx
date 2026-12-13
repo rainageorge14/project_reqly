@@ -11,7 +11,7 @@ import {
   SecurityScoreSummary,
   SecuritySeverity,
 } from "../../src/types/security";
-import { postToHost } from "./vscodeBridge";
+import { getMethodColorClass, postToHost } from "./vscodeBridge";
 
 interface SecurityDashboardProps {
   state: ExtensionViewState;
@@ -241,6 +241,7 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
               <label className="inline-number-field">
                 <span>Auth Expectation:</span>
                 <select
+                  className="reqly-select"
                   value={currentAuthPolicy}
                   disabled={isJobRunning}
                   onChange={(e) =>
@@ -505,6 +506,7 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
           <>
             <div className="phase3f-filter-bar">
               <select
+                className="reqly-select"
                 value={severityFilter}
                 onChange={(e) => {
                   setSeverityFilter(e.target.value);
@@ -520,6 +522,7 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
                 <option value="informational">Informational</option>
               </select>
               <select
+                className="reqly-select"
                 value={confidenceFilter}
                 onChange={(e) => {
                   setConfidenceFilter(e.target.value);
@@ -561,7 +564,9 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
                           >
                             {finding.confidence}
                           </span>
-                          <span className="method-badge">{finding.method}</span>
+                          <span className={`method-badge ${getMethodColorClass(finding.method)}`}>
+                            {finding.method}
+                          </span>
                           <span className="mono">{finding.endpointPath}</span>
                         </div>
                         <div className="inline-actions-wrap">
@@ -647,6 +652,7 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
           <>
             <div className="phase3f-filter-bar">
               <select
+                className="reqly-select"
                 value={checkOutcomeFilter}
                 onChange={(e) => {
                   setCheckOutcomeFilter(e.target.value);

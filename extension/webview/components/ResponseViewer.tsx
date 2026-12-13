@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from "react";
 import { HttpResponse, RequestExecutionError } from "../../src/types/api";
 import { ManualAnalysisCandidateView } from "../../src/types/messages";
-import { postToHost } from "./vscodeBridge";
+import {
+  describeResponseOutcome,
+  formatResponseSize,
+  postToHost,
+} from "./vscodeBridge";
 
 const PREVIEW_CHAR_LIMIT = 150_000;
 
@@ -82,11 +86,17 @@ export const ResponseViewer: React.FC<ResponseViewerProps> = ({
   }
 
   if (error) {
+    const errorOutcome = describeResponseOutcome(undefined, error);
     return (
       <section className="response-section" aria-label="HTTP execution error">
         <div className="response-error-card" role="alert">
           <div className="response-error-header">
-            <span className="reqly-pill badge-error">{error.code}</span>
+            <div className="inline-actions-wrap">
+              <span className={`reqly-pill ${errorOutcome.badgeClass}`}>
+                {errorOutcome.label}
+              </span>
+              <span className="reqly-pill badge-neutral mono">{error.code}</span>
+            </div>
             <div className="inline-actions-wrap">
               {error.latencyMs !== undefined && (
                 <span className="mono text-muted">{error.latencyMs} ms</span>
@@ -128,6 +138,8 @@ export const ResponseViewer: React.FC<ResponseViewerProps> = ({
     );
   }
 
+  const outcome = describeResponseOutcome(response);
+
   return (
     <section className="response-section" aria-label="HTTP response viewer">
       <div className="response-summary-bar">
@@ -136,9 +148,15 @@ export const ResponseViewer: React.FC<ResponseViewerProps> = ({
             HTTP {response.status}
             {response.statusText ? ` ${response.statusText}` : ""}
           </span>
+          <span className={`reqly-pill ${outcome.badgeClass}`}>
+            {outcome.label}
+          </span>
           <span className="metric-item mono">{response.latencyMs} ms</span>
-          <span className="metric-item mono">
-            {response.sizeBytes.toLocaleString()} B
+          <span
+            className="metric-item mono"
+            title={`${response.sizeBytes.toLocaleString()} bytes`}
+          >
+            {formatResponseSize(response.sizeBytes)}
           </span>
           <span className="metric-item mono" title={response.contentType}>
             {response.contentType.split(";")[0]}

@@ -35,9 +35,48 @@ export function getMethodColorClass(method: HttpMethod): string {
       return "method-delete";
     case "HEAD":
       return "method-head";
+    default:
     case "OPTIONS":
       return "method-options";
   }
+}
+
+export function formatResponseSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "0 B";
+  }
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function describeResponseOutcome(
+  response?: { status: number; redirected?: boolean },
+  error?: { cancelled?: boolean }
+): {
+  kind: "success" | "redirect" | "http-error" | "cancelled" | "transport-error";
+  label: string;
+  badgeClass: string;
+} {
+  if (error) {
+    return error.cancelled
+      ? { kind: "cancelled", label: "Cancelled", badgeClass: "badge-warn" }
+      : { kind: "transport-error", label: "Transport Error", badgeClass: "badge-error" };
+  }
+  if (!response) {
+    return { kind: "transport-error", label: "No Response", badgeClass: "badge-neutral" };
+  }
+  if (response.redirected || (response.status >= 300 && response.status < 400)) {
+    return { kind: "redirect", label: "Redirect", badgeClass: "badge-warn" };
+  }
+  if (response.status >= 400) {
+    return { kind: "http-error", label: "HTTP Error", badgeClass: "badge-error" };
+  }
+  return { kind: "success", label: "Success", badgeClass: "badge-ok" };
 }
 
 export function isLoopbackUrlSyntaxValid(rawUrl: string): {

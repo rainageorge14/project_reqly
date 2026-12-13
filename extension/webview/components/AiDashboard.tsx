@@ -4,7 +4,7 @@ import {
   PublicAiAnalysisResultView,
   PublicAiExtensionState,
 } from "../../src/types/messages";
-import { postToHost } from "./vscodeBridge";
+import { getMethodColorClass, postToHost } from "./vscodeBridge";
 
 interface AiDashboardProps {
   state: ExtensionViewState;
@@ -194,9 +194,10 @@ export const AiDashboard: React.FC<AiDashboardProps> = ({ state }) => {
               <label className="field-label" htmlFor="ai-model-select">
                 Selected Model ({providerConfig?.provider ?? "gemini"})
               </label>
-              <div className="inline-actions-wrap">
+              <div className="ai-input-inline">
                 <select
                   id="ai-model-select"
+                  className="reqly-select"
                   value={providerConfig?.selectedModel ?? "gemini-2.5-flash"}
                   disabled={isRunningAnalysis || isModelOpActive}
                   onChange={(e) =>
@@ -252,10 +253,11 @@ export const AiDashboard: React.FC<AiDashboardProps> = ({ state }) => {
               <label className="field-label" htmlFor="ai-custom-model-input">
                 Or Enter Model ID Explicitly
               </label>
-              <div className="inline-actions-wrap">
+              <div className="ai-input-inline">
                 <input
                   id="ai-custom-model-input"
                   type="text"
+                  className="reqly-input mono"
                   value={customModelInput}
                   placeholder="e.g. gemini-2.5-flash"
                   disabled={isRunningAnalysis || isModelOpActive}
@@ -302,7 +304,12 @@ export const AiDashboard: React.FC<AiDashboardProps> = ({ state }) => {
 
       {/* E. Active Job Progress */}
       {activeJob && (
-        <section className="dashboard-pane" role="status" aria-label="AI Analysis Progress">
+        <section
+          className="dashboard-pane"
+          role="status"
+          aria-live="polite"
+          aria-label="AI Analysis Progress"
+        >
           <div className="pane-header-row">
             <div className="inline-actions-wrap">
               <span className="reqly-pill badge-warn">
@@ -357,7 +364,7 @@ export const AiDashboard: React.FC<AiDashboardProps> = ({ state }) => {
                 <span className="reqly-pill badge-neutral">
                   {prepared.target.targetKind}
                 </span>
-                <span className={`method-badge method-${prepared.target.method}`}>
+                <span className={`method-badge ${getMethodColorClass(prepared.target.method)}`}>
                   {prepared.target.method}
                 </span>
                 <span className="mono">{prepared.target.localPathTemplate}</span>

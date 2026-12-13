@@ -13,7 +13,7 @@ import {
   TestCategory,
   TestExecutionStatus,
 } from "../../src/types/testing";
-import { postToHost } from "./vscodeBridge";
+import { getMethodColorClass, postToHost } from "./vscodeBridge";
 
 interface TestsDashboardProps {
   state: ExtensionViewState;
@@ -357,6 +357,7 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
           <label className="checkbox-inline">
             <input
               type="checkbox"
+              className="reqly-checkbox"
               checked={allowMutating}
               disabled={isJobRunning}
               onChange={(e) => setAllowMutating(e.target.checked)}
@@ -372,7 +373,7 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
               placeholder="Optional"
               value={maxLatencyText}
               onChange={(e) => setMaxLatencyText(e.target.value)}
-              className="input-compact mono"
+              className="reqly-input input-compact mono"
             />
           </label>
         </div>
@@ -527,6 +528,7 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
                       <td>
                         <input
                           type="text"
+                          className="reqly-input mono"
                           value={draftInputs[key] ?? ""}
                           placeholder={`Enter ${info.name}`}
                           onChange={(e) =>
@@ -561,12 +563,14 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
           <div className="phase3f-filter-bar">
             <input
               type="search"
+              className="reqly-input"
               placeholder="Filter path, name, variant..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label="Filter test cases"
             />
             <select
+              className="reqly-select"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value as TestCategory | "all")}
               aria-label="Filter by test category"
@@ -586,6 +590,7 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
               <option value="boundary-string-violation">String Boundary</option>
             </select>
             <select
+              className="reqly-select"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               aria-label="Filter by test status"
@@ -605,6 +610,7 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
               <label className="checkbox-inline">
                 <input
                   type="checkbox"
+                  className="reqly-checkbox"
                   checked={onlySelectedEndpoint}
                   onChange={(e) => setOnlySelectedEndpoint(e.target.checked)}
                 />
@@ -638,11 +644,12 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
                       <label className="checkbox-inline">
                         <input
                           type="checkbox"
+                          className="reqly-checkbox"
                           checked={selectedTestIds.includes(test.id)}
                           onChange={() => toggleTestSelection(test.id)}
                           aria-label={`Select test ${test.name}`}
                         />
-                        <span className={`method-badge method-${test.method}`}>
+                        <span className={`method-badge ${getMethodColorClass(test.method)}`}>
                           {test.method}
                         </span>
                         <span className="mono phase3f-path">{test.pathTemplate}</span>
@@ -736,6 +743,7 @@ export const TestsDashboard: React.FC<TestsDashboardProps> = ({
                         <button
                           type="button"
                           className="btn-secondary btn-xs"
+                          aria-expanded={isExpanded}
                           onClick={() =>
                             setExpandedTestId(isExpanded ? undefined : test.id)
                           }

@@ -122,13 +122,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <header className="dashboard-header">
         <div className="dashboard-brand">
           {iconUri && (
-            <img
-              src={iconUri}
-              alt="Reqly logo"
-              className="reqly-logo-md"
-              width={24}
-              height={24}
-            />
+            <span className="reqly-logo-frame reqly-logo-frame-md" aria-hidden="true">
+              <img
+                src={iconUri}
+                alt=""
+                className="reqly-logo-md"
+                width={22}
+                height={22}
+              />
+            </span>
           )}
           <div>
             <h1 className="dashboard-title">Reqly 2.0</h1>
@@ -167,7 +169,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {state.activeJob && (
-        <div className="notice-box phase3f-job-banner" role="status">
+        <div
+          className="notice-box phase3f-job-banner"
+          role="status"
+          aria-live="polite"
+        >
           <span>{state.activeJob.label}</span>
           {(state.activeJob.kind === "automated-tests" ||
             state.activeJob.kind === "security-scan") && (
