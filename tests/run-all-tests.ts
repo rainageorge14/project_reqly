@@ -5,6 +5,7 @@ const suites = [
   { name: "OpenAPI Parser & Normalization", file: "openapi-verification.ts" },
   { name: "Test Run Regression Comparison", file: "test-run-comparison.test.ts" },
   { name: "SSRF & Network Protocol Security", file: "ssrf-security.test.ts" },
+  { name: "Gemini Security & 2,000-Endpoint Scale Queue", file: "gemini-and-scale.test.ts" },
   { name: "Outbound Request Security & Encryption", file: "outbound-security.test.ts" },
   { name: "Run Report & Audit Trail Export", file: "report-export.test.ts" },
 ];
@@ -32,7 +33,7 @@ for (const suite of suites) {
 
 console.log("\n==================================================");
 if (totalFailed === 0) {
-  console.log("ALL TEST SUITES PASSED SUCCESSFULLY (53 SCENARIOS) 🚀");
+  console.log("ALL TEST SUITES PASSED SUCCESSFULLY (60 SCENARIOS) 🚀");
   console.log("==================================================");
   process.exit(0);
 } else {

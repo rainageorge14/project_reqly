@@ -1,6 +1,11 @@
 import { NormalizedEndpoint } from "@/lib/openapi";
 import { getGeminiClient } from "./gemini";
 import {
+  buildSafeOpenApiTestGenPrompt,
+  validateTestCaseAgainstBatchAllowlist,
+} from "./prompt-security";
+import { parseRetryAfterMs } from "./batch-queue";
+import {
   GeneratedTestCase,
   GeneratedTestCaseSchema,
   GeneratedTestSuiteSchema,
@@ -13,6 +18,7 @@ export interface GenerateTestCasesOptions {
   baseUrl?: string;
   maxEndpoints?: number;
   batchSize?: number;
+  disableInlineBackoffSleep?: boolean;
 }
 
 export interface GenerationResult {
@@ -370,67 +376,38 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number
   return results;
 }
 
+export type SingleBatchGenerationResult =
+  | { success: true; testCases: GeneratedTestCase[]; warnings: string[] }
+  | {
+      success: false;
+      error: string;
+      testCases: GeneratedTestCase[];
+      warnings: string[];
+      rateLimited?: boolean;
+      retryAfterMs?: number;
+      retryable?: boolean;
+    };
+
 /**
- * Generates test cases for a single batch of endpoints.
+ * Generates and strictly validates test cases for a single bounded batch of endpoints.
+ * Surfaces rate-limit / Retry-After metadata so queued serverless workers can back off cleanly.
  */
-async function generateBatch(
+export async function generateBatch(
   batchEndpoints: NormalizedEndpoint[],
   options: GenerateTestCasesOptions,
   batchIndex: number,
   totalBatches: number
-): Promise<{ success: true; testCases: GeneratedTestCase[]; warnings: string[] } | { success: false; error: string }> {
+): Promise<SingleBatchGenerationResult> {
   const { client, modelName } = getGeminiClient();
 
-  const endpointsDigest = batchEndpoints.map((ep) => ({
-    path: ep.path,
-    method: ep.method,
-    summary: ep.summary || "",
-    description: ep.description || "",
-    parameters: ep.parameters.map((p) => ({
-      name: p.name,
-      location: p.location,
-      required: p.required,
-      type: p.schemaType,
-    })),
-    requestBody: ep.requestBody
-      ? {
-          required: ep.requestBody.required,
-          contentType: ep.requestBody.contentType,
-          schema: ep.requestBody.schema,
-          example: ep.requestBody.example,
-        }
-      : undefined,
-    responses: ep.responses.map((r) => ({
-      statusCode: r.statusCode,
-      description: r.description,
-    })),
-  }));
-
-  const systemInstruction = `You are a Senior QA Automation Architect and API Security Engineer.
-Your task is to synthesize rigorous, high-quality test cases for OpenAPI endpoints.
-
-For each endpoint, generate at most 1 concise test case per category:
-1. "Functional": Valid parameters/payloads (expected 200, 201, 204).
-2. "Validation": Invalid parameters, missing required fields, boundary violations (expected 400, 422).
-3. "Edge Case": Extreme boundary values, empty strings, unusual characters, non-existent entity IDs (expected 400, 404, 422).
-4. "Authentication": Missing tokens, invalid/expired tokens, malformed headers (expected 401).
-5. "Authorization": Access with insufficient privileges or forbidden operations (expected 403).
-
-CRITICAL CONSTRAINTS:
-- Output ONLY a single raw JSON object matching the requested schema with a "testCases" array.
-- DO NOT use markdown fences (\`\`\`json), comments, or introductory/explanatory text.
-- Keep descriptions and reasoning CONCISE (1-2 sentences maximum, under 200 characters each) to prevent response truncation.
-- Ensure all string values have properly escaped quotes.`;
-
-  const userPrompt = `API Title: ${options.apiTitle || "API Specification"}
-API Version: ${options.apiVersion || "1.0.0"}
-Base URL: ${options.baseUrl || "http://localhost:3000"}
-Batch: ${batchIndex + 1} of ${totalBatches}
-
-ENDPOINTS:
-${JSON.stringify(endpointsDigest, null, 2)}
-
-Synthesize concise, high-value test cases for these endpoints now.`;
+  const { systemInstruction, userPrompt } = buildSafeOpenApiTestGenPrompt({
+    endpoints: batchEndpoints,
+    apiTitle: options.apiTitle,
+    apiVersion: options.apiVersion,
+    baseUrl: options.baseUrl,
+    batchIndex,
+    totalBatches,
+  });
 
   // Quota-aware generation: never burn extra requests on 429s; rotate to other models instead.
   const modelChain = getModelChain(modelName);
@@ -452,6 +429,16 @@ Synthesize concise, high-value test cases for these endpoints now.`;
         continue;
       }
       if (isTransientError(err)) {
+        if (options.disableInlineBackoffSleep) {
+          return {
+            success: false,
+            testCases: [],
+            warnings: [],
+            error: describeAiError(err),
+            retryAfterMs: parseRetryAfterMs(err) ?? undefined,
+            retryable: true,
+          };
+        }
         await new Promise((r) => setTimeout(r, 1500));
       }
       // Non-quota failure (e.g. schema unsupported): one retry without schema on the same model
@@ -463,13 +450,29 @@ Synthesize concise, high-value test cases for these endpoints now.`;
       } catch (err2) {
         lastError = err2;
         if (isQuotaError(err2) || isModelUnavailableError(err2)) continue;
-        return { success: false, error: describeAiError(err2) };
+        return {
+          success: false,
+          testCases: [],
+          warnings: [],
+          error: describeAiError(err2),
+          rateLimited: isQuotaError(err2),
+          retryAfterMs: parseRetryAfterMs(err2) ?? undefined,
+          retryable: isQuotaError(err2) || isTransientError(err2),
+        };
       }
     }
   }
 
   if (!response) {
-    return { success: false, error: describeAiError(lastError) };
+    return {
+      success: false,
+      testCases: [],
+      warnings: [],
+      error: describeAiError(lastError),
+      rateLimited: isQuotaError(lastError),
+      retryAfterMs: parseRetryAfterMs(lastError) ?? undefined,
+      retryable: isQuotaError(lastError) || isTransientError(lastError),
+    };
   }
 
   // Safe diagnostics
@@ -484,6 +487,8 @@ Synthesize concise, high-value test cases for these endpoints now.`;
   if (finishReason === "MAX_TOKENS") {
     return {
       success: false,
+      testCases: [],
+      warnings: [],
       error: `Gemini response exceeded maximum output token limits and was truncated (length: ${responseText.length} chars). Try reducing endpoints or configuring smaller batches.`,
     };
   }
@@ -491,6 +496,8 @@ Synthesize concise, high-value test cases for these endpoints now.`;
   if (finishReason === "SAFETY") {
     return {
       success: false,
+      testCases: [],
+      warnings: [],
       error: "Gemini response was blocked by safety filters.",
     };
   }
@@ -498,7 +505,10 @@ Synthesize concise, high-value test cases for these endpoints now.`;
   if (!responseText || responseText.trim() === "") {
     return {
       success: false,
+      testCases: [],
+      warnings: [],
       error: "Gemini returned an empty response.",
+      retryable: true,
     };
   }
 
@@ -509,7 +519,10 @@ Synthesize concise, high-value test cases for these endpoints now.`;
   if (!parseResult.success) {
     return {
       success: false,
+      testCases: [],
+      warnings: [],
       error: `Failed to parse AI JSON response: ${parseResult.error}`,
+      retryable: true,
     };
   }
 
@@ -532,12 +545,14 @@ Synthesize concise, high-value test cases for these endpoints now.`;
     } else {
       return {
         success: false,
+        testCases: [],
+        warnings: [],
         error: "AI response did not contain a 'testCases' array.",
       };
     }
   }
 
-  // Validate each item with Zod after normalization
+  // Validate each item with Zod + prompt-injection allowlist containment
   const validatedCases: GeneratedTestCase[] = [];
   const warnings: string[] = [];
 
@@ -545,7 +560,17 @@ Synthesize concise, high-value test cases for these endpoints now.`;
     const normalized = normalizeRawTestCase(rawList[i]);
     const zodResult = GeneratedTestCaseSchema.safeParse(normalized);
     if (zodResult.success) {
-      validatedCases.push(zodResult.data);
+      const allowCheck = validateTestCaseAgainstBatchAllowlist(
+        zodResult.data,
+        batchEndpoints
+      );
+      if (allowCheck.allowed) {
+        validatedCases.push(allowCheck.sanitized);
+      } else {
+        warnings.push(
+          `Batch ${batchIndex + 1} item #${i + 1} blocked by allowlist: ${allowCheck.reason}`
+        );
+      }
     } else {
       const msgs = zodResult.error.issues
         .map((iss) => `${iss.path.join(".")}: ${iss.message}`)
@@ -557,6 +582,8 @@ Synthesize concise, high-value test cases for these endpoints now.`;
   if (validatedCases.length === 0) {
     return {
       success: false,
+      testCases: [],
+      warnings,
       error: `All ${rawList.length} generated test cases failed validation. ${warnings.slice(0, 2).join(" | ")}`,
     };
   }

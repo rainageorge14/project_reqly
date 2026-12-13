@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { EnrichedTestCase, TestCaseStats } from "@/lib/services/test-case";
+import type { BatchQueueProgress } from "@/lib/ai/batch-queue";
 import { HttpMethod } from "@prisma/client";
 
 interface TestCasesClientProps {
@@ -156,6 +157,7 @@ export function TestCasesClient({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [queueProgress, setQueueProgress] = useState<BatchQueueProgress | null>(null);
 
   // Filtering state
   const [searchQuery, setSearchQuery] = useState("");
@@ -198,7 +200,7 @@ export function TestCasesClient({
     });
   }, [testCases, selectedCategory, selectedMethod, searchQuery]);
 
-  // AI Test Generation Handler
+  // AI Test Generation Handler (supports both small inline and large queued serverless stepping)
   const handleGenerateTests = async () => {
     if (!hasSpec) {
       setErrorMessage(
@@ -211,6 +213,7 @@ export function TestCasesClient({
     setErrorMessage(null);
     setSuccessMessage(null);
     setWarnings([]);
+    setQueueProgress(null);
 
     try {
       const response = await fetch(`/api/projects/${projectId}/tests/generate`, {
@@ -225,13 +228,59 @@ export function TestCasesClient({
         throw new Error(data.error || "Failed to generate test cases.");
       }
 
-      setTestCases(data.testCases || []);
-      setStats(data.stats);
-      setSuccessMessage(
-        `Successfully generated and persisted ${data.count} structured test cases with Google Gemini.`
-      );
-      if (data.warnings && data.warnings.length > 0) {
-        setWarnings(data.warnings);
+      if (data.queued && data.progress && !data.progress.done) {
+        let currentProgress: BatchQueueProgress = data.progress;
+        setQueueProgress(currentProgress);
+
+        let latestPayload = data;
+        while (!currentProgress.done) {
+          const stepRes = await fetch(
+            `/api/projects/${projectId}/tests/generate/${currentProgress.jobId}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ maxBatchesPerStep: 3 }),
+            }
+          );
+          const stepData = await stepRes.json();
+          if (!stepRes.ok || !stepData.success) {
+            throw new Error(stepData.error || "Queued batch step failed.");
+          }
+          currentProgress = stepData.progress;
+          setQueueProgress(currentProgress);
+          latestPayload = stepData;
+
+          if (!currentProgress.done && currentProgress.queuedBatches > 0 && currentProgress.runningBatches === 0) {
+            const waitMs =
+              currentProgress.nextRetryDelayMs && currentProgress.nextRetryDelayMs > 0
+                ? Math.min(15000, Math.max(400, currentProgress.nextRetryDelayMs))
+                : 400;
+            await new Promise((r) => setTimeout(r, waitMs));
+          }
+        }
+
+        setTestCases(latestPayload.testCases || []);
+        if (latestPayload.stats) setStats(latestPayload.stats);
+        const partialNote =
+          currentProgress.failedBatches > 0
+            ? ` (${currentProgress.failedBatches} batch(es) failed; partial results preserved)`
+            : "";
+        setSuccessMessage(
+          `Processed ${currentProgress.processedEndpoints}/${currentProgress.totalEndpoints} endpoints across ${currentProgress.completedBatches} batch(es), persisting ${latestPayload.count ?? currentProgress.generatedTestCount} test cases${partialNote}.`
+        );
+        if (currentProgress.warnings?.length) {
+          setWarnings(currentProgress.warnings);
+        }
+      } else {
+        setTestCases(data.testCases || []);
+        setStats(data.stats);
+        if (data.progress) setQueueProgress(data.progress);
+        setSuccessMessage(
+          `Successfully generated and persisted ${data.count} structured test cases with Google Gemini.`
+        );
+        if (data.warnings && data.warnings.length > 0) {
+          setWarnings(data.warnings);
+        }
       }
     } catch (err: unknown) {
       setErrorMessage(
@@ -360,6 +409,38 @@ export function TestCasesClient({
       </div>
 
       {/* Notifications / Alerts */}
+      {queueProgress && (
+        <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 p-4 text-xs text-indigo-200 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">
+              Batch Generation Queue ({queueProgress.status})
+            </span>
+            <span className="font-mono text-[11px] text-indigo-300">
+              Endpoints: {queueProgress.processedEndpoints}/{queueProgress.totalEndpoints} ·
+              Queued: {queueProgress.queuedBatches} · Running: {queueProgress.runningBatches} ·
+              Completed: {queueProgress.completedBatches} · Failed: {queueProgress.failedBatches}
+              {queueProgress.retryCountTotal > 0 ? ` · Retries: ${queueProgress.retryCountTotal}` : ""}
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">
+            <div
+              className="h-full bg-indigo-500 transition-all"
+              style={{
+                width: `${
+                  queueProgress.totalBatches > 0
+                    ? Math.round(
+                        ((queueProgress.completedBatches + queueProgress.failedBatches) /
+                          queueProgress.totalBatches) *
+                          100
+                      )
+                    : 100
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {errorMessage && (
         <div className="flex items-start gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-300">
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />

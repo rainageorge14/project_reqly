@@ -6,6 +6,7 @@ import {
   FailedTestContext,
   FailureAnalysis,
   generateFailureAnalysis,
+  redactHeaders,
 } from "@/lib/ai";
 import {
   decryptHeadersForServerExecution,
@@ -121,7 +122,7 @@ export async function analyzeTestRunFailures(
       category: r.testCase?.category || "Functional",
       responseTimeMs: r.responseTime,
       error: r.error ? sanitizeErrorMessage(r.error, secretsToScrub) : null,
-      headers: maskHeadersForClient(rawHeaders),
+      headers: redactHeaders(maskHeadersForClient(rawHeaders)),
       queryParams: rawQueryParams ? maskQueryParamsForClient(rawQueryParams) : undefined,
       requestBody: maskedBodyObj,
     };
