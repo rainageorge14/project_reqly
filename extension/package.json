@@ -1,20 +1,46 @@
 {
   "name": "reqly",
-  "displayName": "Reqly",
+  "displayName": "Reqly — API Testing & Security",
   "version": "0.1.0",
-  "description": "API testing, security analysis and intelligent debugging directly inside your code editor.",
+  "description": "Local-first API discovery, automated testing, deterministic security scanning, and optional consent-gated Gemini failure analysis inside your IDE.",
   "publisher": "reqly-dev",
   "repository": {
     "type": "git",
-    "url": "https://github.com/rainageorge14/project_reqly.git"
+    "url": "https://github.com/rainageorge14/project_reqly.git",
+    "directory": "extension"
+  },
+  "homepage": "https://github.com/rainageorge14/project_reqly#readme",
+  "bugs": {
+    "url": "https://github.com/rainageorge14/project_reqly/issues"
   },
   "engines": {
     "vscode": "^1.90.0"
   },
   "categories": [
     "Testing",
-    "Other"
+    "AI"
   ],
+  "keywords": [
+    "api",
+    "api-testing",
+    "openapi",
+    "rest",
+    "security-testing",
+    "nextjs",
+    "developer-tools",
+    "gemini",
+    "api-discovery"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Displays the workspace status and blocks API discovery, credential storage, local HTTP requests, automated testing, security scans, and optional AI analysis until the workspace is trusted."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Reqly requires a local filesystem workspace (file://) and localhost HTTP/HTTPS access."
+    }
+  },
   "icon": "media/reqly-icon.png",
   "main": "./dist/extension.js",
   "activationEvents": [],
