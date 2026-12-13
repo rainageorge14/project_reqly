@@ -16,8 +16,54 @@ import {
   processGenerationQueueStep,
   QueuedBatchRecord,
 } from "@/lib/ai";
+import {
+  encryptSensitiveHeadersForStorage,
+  encryptSensitiveJsonForStorage,
+  encryptSensitiveQueryParamsForStorage,
+} from "@/lib/api-testing/credential-crypto";
 import { getProjectById } from "@/lib/services/project";
 import { logAudit } from "@/lib/services/audit";
+
+function toEncryptedTestCaseCreateInput(
+  projectId: string,
+  tc: GeneratedTestCase,
+  source: "MANUAL" | "AI_GENERATED",
+  options?: { batchIdempotencyKey?: string; batchItemIndex?: number }
+): Prisma.TestCaseCreateManyInput {
+  return {
+    projectId,
+    name: tc.name,
+    method: tc.method as HttpMethod,
+    endpoint: tc.endpoint,
+    category: tc.category,
+    expectedStatus: tc.expectedStatus,
+    source,
+    ...(options?.batchIdempotencyKey !== undefined && options.batchItemIndex !== undefined
+      ? { batchItemKey: `${options.batchIdempotencyKey}:${options.batchItemIndex}` }
+      : {}),
+    headers: encryptSensitiveHeadersForStorage(
+      tc.requestData?.headers || {},
+      projectId
+    ) as unknown as Prisma.InputJsonValue,
+    body: {
+      description: tc.description,
+      expectedBehavior: tc.expectedBehavior,
+      reasoning: tc.reasoning,
+      requestBody: encryptSensitiveJsonForStorage(
+        tc.requestData?.body ?? null,
+        projectId
+      ) as Prisma.InputJsonValue,
+      queryParams: encryptSensitiveQueryParamsForStorage(
+        tc.requestData?.queryParams ?? {},
+        projectId
+      ) as unknown as Prisma.InputJsonValue,
+      pathParams: tc.requestData?.pathParams ?? {},
+      ...(options?.batchIdempotencyKey !== undefined
+        ? { batchIdempotencyKey: options.batchIdempotencyKey }
+        : {}),
+    } as Prisma.InputJsonValue,
+  };
+}
 
 /**
  * Durable PostgreSQL-backed GenerationQueueStore designed for stateless serverless runtimes (Vercel).
@@ -60,24 +106,9 @@ export class PrismaGenerationQueueStore implements GenerationQueueStore {
 
       if (params.deterministicCases.length > 0) {
         await tx.testCase.createMany({
-          data: params.deterministicCases.map((tc) => ({
-            projectId: params.projectId,
-            name: tc.name,
-            method: tc.method as HttpMethod,
-            endpoint: tc.endpoint,
-            category: tc.category,
-            expectedStatus: tc.expectedStatus,
-            source: "MANUAL",
-            headers: (tc.requestData?.headers || {}) as Prisma.InputJsonValue,
-            body: {
-              description: tc.description,
-              expectedBehavior: tc.expectedBehavior,
-              reasoning: tc.reasoning,
-              requestBody: tc.requestData?.body ?? null,
-              queryParams: tc.requestData?.queryParams ?? {},
-              pathParams: tc.requestData?.pathParams ?? {},
-            } as Prisma.InputJsonValue,
-          })),
+          data: params.deterministicCases.map((tc) =>
+            toEncryptedTestCaseCreateInput(params.projectId, tc, "MANUAL")
+          ),
         });
       }
 
@@ -376,26 +407,12 @@ export class PrismaGenerationQueueStore implements GenerationQueueStore {
         if (params.testCases.length > 0) {
           await tx.testCase.createMany({
             skipDuplicates: true,
-            data: params.testCases.map((tc, idx) => ({
-              projectId: job.projectId,
-              name: tc.name,
-              method: tc.method as HttpMethod,
-              endpoint: tc.endpoint,
-              category: tc.category,
-              expectedStatus: tc.expectedStatus,
-              source: "AI_GENERATED",
-              batchItemKey: `${params.idempotencyKey}:${idx}`,
-              headers: (tc.requestData?.headers || {}) as Prisma.InputJsonValue,
-              body: {
-                description: tc.description,
-                expectedBehavior: tc.expectedBehavior,
-                reasoning: tc.reasoning,
-                requestBody: tc.requestData?.body ?? null,
-                queryParams: tc.requestData?.queryParams ?? {},
-                pathParams: tc.requestData?.pathParams ?? {},
+            data: params.testCases.map((tc, idx) =>
+              toEncryptedTestCaseCreateInput(job.projectId, tc, "AI_GENERATED", {
                 batchIdempotencyKey: params.idempotencyKey,
-              } as Prisma.InputJsonValue,
-            })),
+                batchItemIndex: idx,
+              })
+            ),
           });
         }
 

@@ -2,6 +2,11 @@ import { db } from "@/lib/db";
 import { getProjectById } from "@/lib/services/project";
 import { getProjectSecurityOverview } from "@/lib/services/security";
 import { FailureAnalysis } from "@/lib/ai/failure-analysis-schema";
+import {
+  sanitizeEndpointForDisplay,
+  sanitizeErrorMessage,
+  sanitizeUrlForDisplay,
+} from "@/lib/api-testing/security";
 
 export interface RunExportData {
   reportMetadata: {
@@ -163,7 +168,7 @@ export async function buildRunExportData(
     project: {
       id: project.id,
       name: project.name,
-      baseUrl: project.baseUrl,
+      baseUrl: sanitizeUrlForDisplay(project.baseUrl),
     },
     testRun: {
       id: run.id,
@@ -181,12 +186,12 @@ export async function buildRunExportData(
       id: tr.id,
       testCaseName: tr.testCase?.name || "Test Case",
       method: tr.testCase?.method || "GET",
-      endpoint: tr.testCase?.endpoint || "",
+      endpoint: sanitizeEndpointForDisplay(tr.testCase?.endpoint || ""),
       expectedStatus: tr.testCase?.expectedStatus || 200,
       actualStatus: tr.actualStatus,
       status: tr.status,
       responseTimeMs: tr.responseTime,
-      error: tr.error,
+      error: tr.error ? sanitizeErrorMessage(tr.error) : null,
     })),
     securitySnapshot,
     aiDiagnosticAnalysis,

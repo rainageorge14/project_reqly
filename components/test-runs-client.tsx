@@ -185,6 +185,42 @@ export function TestRunsClient({
       return;
     }
 
+    const targetCases =
+      testCaseIds && testCaseIds.length > 0
+        ? availableTestCases.filter((tc) => testCaseIds.includes(tc.id))
+        : availableTestCases;
+
+    const destructiveCases = targetCases.filter((tc) =>
+      ["DELETE", "PUT", "PATCH"].includes(tc.method.toUpperCase())
+    );
+    const postCases = targetCases.filter(
+      (tc) => tc.method.toUpperCase() === "POST"
+    );
+
+    let allowDestructiveMethods = false;
+    let confirmedDestructive = false;
+
+    if (destructiveCases.length > 0) {
+      const methodsList = Array.from(
+        new Set(destructiveCases.map((tc) => tc.method.toUpperCase()))
+      ).join(", ");
+      const confirmed = window.confirm(
+        `Warning: This test run includes ${destructiveCases.length} potentially destructive request(s) (${methodsList}) targeting ${baseUrl}.\n\nBy default, DELETE, PUT, and PATCH requests are blocked on the server. Do you explicitly authorize executing these methods?`
+      );
+      if (!confirmed) {
+        return;
+      }
+      allowDestructiveMethods = true;
+      confirmedDestructive = true;
+    } else if (postCases.length > 0) {
+      const confirmedPost = window.confirm(
+        `Notice: This test run includes ${postCases.length} state-changing POST request(s) targeting ${baseUrl}. Proceed with execution?`
+      );
+      if (!confirmedPost) {
+        return;
+      }
+    }
+
     setIsRunning(true);
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -195,6 +231,9 @@ export function TestRunsClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           testCaseIds: testCaseIds && testCaseIds.length > 0 ? testCaseIds : undefined,
+          allowDestructiveMethods,
+          confirmedDestructive,
+          allowStateChangingPosts: true,
         }),
       });
 

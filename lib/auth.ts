@@ -2,80 +2,23 @@ import bcrypt from "bcryptjs";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import {
+  SESSION_COOKIE_NAME,
+  SESSION_EXPIRY_SECONDS,
+  SessionUser,
+  signSessionJwt,
+  verifySessionJwt,
+} from "@/lib/session-jwt";
 
-export interface SessionUser {
-  id: string;
-  email: string;
-  name: string | null;
-}
+export type { SessionUser };
 
-const COOKIE_NAME = "reqly_session";
-const SESSION_EXPIRY_SECONDS = 60 * 60 * 24 * 7; // 7 days
-
-function getSecretKey(): Uint8Array {
-  const secret =
-    process.env.SESSION_SECRET ||
-    "reqly-fallback-secret-key-that-is-at-least-32-chars-long";
-  return new TextEncoder().encode(secret);
-}
-
-// Convert ArrayBuffer or Uint8Array to URL-safe base64
-function bufferToBase64Url(buffer: ArrayBuffer | Uint8Array): string {
-  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function base64UrlToUint8Array(base64url: string): Uint8Array {
-  let base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
-  while (base64.length % 4) {
-    base64 += "=";
-  }
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
+const COOKIE_NAME = SESSION_COOKIE_NAME;
 
 /**
  * Creates a signed HMAC-SHA256 JWT string.
  */
 export async function createSessionToken(payload: SessionUser): Promise<string> {
-  const header = { alg: "HS256", typ: "JWT" };
-  const exp = Math.floor(Date.now() / 1000) + SESSION_EXPIRY_SECONDS;
-  const tokenPayload = { ...payload, exp, iat: Math.floor(Date.now() / 1000) };
-
-  const encodedHeader = bufferToBase64Url(
-    new TextEncoder().encode(JSON.stringify(header))
-  );
-  const encodedPayload = bufferToBase64Url(
-    new TextEncoder().encode(JSON.stringify(tokenPayload))
-  );
-  const dataToSign = `${encodedHeader}.${encodedPayload}`;
-
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    getSecretKey() as unknown as BufferSource,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    cryptoKey,
-    new TextEncoder().encode(dataToSign) as unknown as BufferSource
-  );
-
-  return `${dataToSign}.${bufferToBase64Url(signature)}`;
+  return signSessionJwt(payload);
 }
 
 /**
@@ -84,47 +27,7 @@ export async function createSessionToken(payload: SessionUser): Promise<string> 
 export async function verifySessionToken(
   token: string
 ): Promise<SessionUser | null> {
-  try {
-    const parts = token.split(".");
-    if (parts.length !== 3) return null;
-
-    const [headerB64, payloadB64, signatureB64] = parts;
-    const dataToVerify = `${headerB64}.${payloadB64}`;
-
-    const cryptoKey = await crypto.subtle.importKey(
-      "raw",
-      getSecretKey() as unknown as BufferSource,
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["verify"]
-    );
-
-    const isValid = await crypto.subtle.verify(
-      "HMAC",
-      cryptoKey,
-      base64UrlToUint8Array(signatureB64) as unknown as BufferSource,
-      new TextEncoder().encode(dataToVerify) as unknown as BufferSource
-    );
-
-    if (!isValid) return null;
-
-    const payloadJson = new TextDecoder().decode(
-      base64UrlToUint8Array(payloadB64)
-    );
-    const payload = JSON.parse(payloadJson) as SessionUser & { exp?: number };
-
-    if (payload.exp && Date.now() / 1000 > payload.exp) {
-      return null;
-    }
-
-    return {
-      id: payload.id,
-      email: payload.email,
-      name: payload.name ?? null,
-    };
-  } catch {
-    return null;
-  }
+  return verifySessionJwt(token);
 }
 
 /**

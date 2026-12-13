@@ -92,6 +92,7 @@ export class ReqlyViewProvider
     panel.onDidDispose(
       () => {
         this.dashboardPanel = undefined;
+        this.controller.notifyDashboardPanelDisposed();
         while (panelDisposables.length > 0) {
           panelDisposables.pop()?.dispose();
         }

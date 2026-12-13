@@ -142,6 +142,20 @@ function App() {
           );
           break;
 
+        case "aiProgressUpdated":
+          setHostState((prev) =>
+            prev && prev.aiState
+              ? {
+                  ...prev,
+                  aiState: {
+                    ...prev.aiState,
+                    activeJob: msg.payload.job,
+                  },
+                }
+              : prev
+          );
+          break;
+
         default:
           break;
       }

@@ -5,6 +5,7 @@ import {
   RequestHistoryEntry,
 } from "../../src/types/api";
 import { DashboardSectionId, ExtensionViewState } from "../../src/types/messages";
+import { AiDashboard } from "./AiDashboard";
 import { RequestBuilder } from "./RequestBuilder";
 import { DashboardTabId, RequestTabs } from "./RequestTabs";
 import { ResponseViewer } from "./ResponseViewer";
@@ -43,6 +44,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     state.lastResponse !== undefined &&
     (state.lastResponseEndpointId === undefined ||
       state.lastResponseEndpointId === state.selectedEndpointId);
+
+  const manualAnalysisCandidate =
+    state.latestManualAnalysisCandidate &&
+    (state.latestManualAnalysisCandidate.endpointId === undefined ||
+      state.latestManualAnalysisCandidate.endpointId === state.selectedEndpointId)
+      ? state.latestManualAnalysisCandidate
+      : undefined;
 
   const handleConfigChange = (nextConfig: RequestConfiguration) => {
     postToHost({
@@ -114,13 +122,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <header className="dashboard-header">
         <div className="dashboard-brand">
           {iconUri && (
-            <img
-              src={iconUri}
-              alt="Reqly logo"
-              className="reqly-logo-md"
-              width={24}
-              height={24}
-            />
+            <span className="reqly-logo-frame reqly-logo-frame-md" aria-hidden="true">
+              <img
+                src={iconUri}
+                alt=""
+                className="reqly-logo-md"
+                width={22}
+                height={22}
+              />
+            </span>
           )}
           <div>
             <h1 className="dashboard-title">Reqly 2.0</h1>
@@ -159,7 +169,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )}
 
       {state.activeJob && (
-        <div className="notice-box phase3f-job-banner" role="status">
+        <div
+          className="notice-box phase3f-job-banner"
+          role="status"
+          aria-live="polite"
+        >
           <span>{state.activeJob.label}</span>
           {(state.activeJob.kind === "automated-tests" ||
             state.activeJob.kind === "security-scan") && (
@@ -242,6 +256,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ? ` (${state.securityScore.score}/100)`
             : ""}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === "ai-analysis"}
+          className={`subtab-btn ${
+            activeSection === "ai-analysis" ? "subtab-active" : ""
+          }`}
+          onClick={() =>
+            postToHost({
+              type: "setDashboardSection",
+              payload: { section: "ai-analysis" },
+            })
+          }
+        >
+          AI Analysis
+          {state.aiState?.activeJob &&
+          state.aiState.activeJob.stage !== "completed" &&
+          state.aiState.activeJob.stage !== "cancelled" &&
+          state.aiState.activeJob.stage !== "error"
+            ? " (Active)"
+            : ""}
+        </button>
       </nav>
 
       {activeSection === "request-builder" && (
@@ -277,6 +313,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 response={isResponseForCurrentContext ? state.lastResponse : undefined}
                 error={state.lastRequestError}
                 isSending={isSending}
+                workspaceTrusted={state.workspaceTrusted}
+                manualAnalysisCandidate={manualAnalysisCandidate}
               />
             </div>
           </div>
@@ -290,6 +328,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {activeSection === "security" && (
         <SecurityDashboard state={state} selectedEndpoint={selectedEndpoint} />
       )}
+
+      {activeSection === "ai-analysis" && <AiDashboard state={state} />}
     </div>
   );
 };

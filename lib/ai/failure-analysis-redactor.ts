@@ -3,6 +3,12 @@ import {
   redactSecretPatternsInString,
   sanitizeUntrustedText,
 } from "./prompt-security";
+import {
+  isSensitiveHeaderName,
+  isSensitiveQueryParamName,
+  sanitizeEndpointForDisplay,
+  sanitizeErrorMessage,
+} from "@/lib/api-testing/security";
 
 const SENSITIVE_HEADER_KEYS = new Set([
   "authorization",
@@ -83,6 +89,7 @@ export function redactHeaders(
     const lower = key.toLowerCase();
     if (
       SENSITIVE_HEADER_KEYS.has(lower) ||
+      isSensitiveHeaderName(key) ||
       SENSITIVE_KEY_PATTERN.test(lower) ||
       (val !== null && typeof val === "object")
     ) {
@@ -116,7 +123,11 @@ export function sanitizeFailuresForAi(
     if (f.queryParams && typeof f.queryParams === "object") {
       sanitizedParams = {};
       for (const [k, v] of Object.entries(f.queryParams as Record<string, unknown>)) {
-        if (SENSITIVE_KEY_PATTERN.test(k) || (v !== null && typeof v === "object")) {
+        if (
+          SENSITIVE_KEY_PATTERN.test(k) ||
+          isSensitiveQueryParamName(k) ||
+          (v !== null && typeof v === "object")
+        ) {
           sanitizedParams[k] = "[REDACTED]";
         } else {
           const str = typeof v === "string" ? sanitizeUntrustedText(v, 500) : String(v);
@@ -125,16 +136,17 @@ export function sanitizeFailuresForAi(
       }
     }
 
-    // Sanitize error message, endpoint, and test name against prompt-injection tags & embedded tokens
-    const sanitizedError = f.error
-      ? sanitizeUntrustedText(f.error, MAX_STRING_LENGTH)
+    // Sanitize error message against credential exposure and prompt-injection tags
+    const scrubbedError = f.error ? sanitizeErrorMessage(f.error) : null;
+    const sanitizedError = scrubbedError
+      ? sanitizeUntrustedText(scrubbedError, MAX_STRING_LENGTH)
       : null;
 
     return {
       testCaseId: f.testCaseId,
       name: sanitizeUntrustedText(f.name, 160),
       method: f.method,
-      endpoint: sanitizeUntrustedText(f.endpoint, 250),
+      endpoint: sanitizeUntrustedText(sanitizeEndpointForDisplay(f.endpoint), 250),
       expectedStatus: f.expectedStatus,
       actualStatus: f.actualStatus,
       category: f.category,

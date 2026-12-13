@@ -8,7 +8,18 @@ import {
   generateFailureAnalysis,
   redactHeaders,
 } from "@/lib/ai";
-import { sanitizeHeaders } from "@/lib/api-testing/security";
+import {
+  decryptHeadersForServerExecution,
+  decryptQueryParamsForServerExecution,
+  decryptSensitiveJsonForServerExecution,
+  maskHeadersForClient,
+  maskQueryParamsForClient,
+  maskSensitiveJsonForClient,
+} from "@/lib/api-testing/credential-crypto";
+import {
+  sanitizeEndpointForDisplay,
+  sanitizeErrorMessage,
+} from "@/lib/api-testing/security";
 
 export class NoFailuresError extends Error {
   constructor(message: string = "No failed tests found in this test run.") {
@@ -57,34 +68,63 @@ export async function analyzeTestRunFailures(
     );
   }
 
-  // Map to redacted & sanitized diagnostic context before leaving service layer
+  // Map to strictly masked & scrubbed diagnostic context (never pass decrypted secrets or ciphertexts)
   const failureContexts: FailedTestContext[] = failedResults.map((r) => {
     const rawHeaders = (r.testCase?.headers && typeof r.testCase.headers === "object"
       ? r.testCase.headers
-      : {}) as Record<string, string>;
-    const maskedHeaders = redactHeaders(sanitizeHeaders(rawHeaders));
-    const bodyObj =
+      : {}) as Record<string, unknown>;
+    const rawBodyObj = (r.testCase?.body && typeof r.testCase.body === "object"
+      ? r.testCase.body
+      : {}) as Record<string, unknown>;
+    const rawQueryParams = (rawBodyObj.queryParams &&
+    typeof rawBodyObj.queryParams === "object"
+      ? rawBodyObj.queryParams
+      : undefined) as Record<string, unknown> | undefined;
+
+    const secretsToScrub: string[] = [];
+    try {
+      secretsToScrub.push(
+        ...decryptHeadersForServerExecution(rawHeaders, projectId).secretsToScrub
+      );
+      if (rawQueryParams) {
+        secretsToScrub.push(
+          ...decryptQueryParamsForServerExecution(rawQueryParams, projectId)
+            .secretsToScrub
+        );
+      }
+      if (rawBodyObj.requestBody !== undefined) {
+        secretsToScrub.push(
+          ...decryptSensitiveJsonForServerExecution(rawBodyObj.requestBody, projectId)
+            .secretsToScrub
+        );
+      }
+    } catch {
+      // Proceed cleanly with masked placeholders if stored ciphertext cannot be decrypted
+    }
+
+    const maskedBodyObj =
       r.testCase?.body && typeof r.testCase.body === "object"
-        ? (r.testCase.body as Record<string, unknown>)
-        : null;
-    const rawQueryParams =
-      bodyObj && bodyObj.queryParams && typeof bodyObj.queryParams === "object"
-        ? (bodyObj.queryParams as Record<string, string>)
-        : undefined;
+        ? maskSensitiveJsonForClient({
+            ...rawBodyObj,
+            ...(rawQueryParams
+              ? { queryParams: maskQueryParamsForClient(rawQueryParams) }
+              : {}),
+          })
+        : maskSensitiveJsonForClient(r.testCase?.body) || undefined;
 
     return {
       testCaseId: r.testCaseId,
       name: r.testCase?.name || "Test Case",
       method: r.testCase?.method || "GET",
-      endpoint: r.testCase?.endpoint || "",
+      endpoint: sanitizeEndpointForDisplay(r.testCase?.endpoint || ""),
       expectedStatus: r.testCase?.expectedStatus || 200,
       actualStatus: r.actualStatus,
       category: r.testCase?.category || "Functional",
       responseTimeMs: r.responseTime,
-      error: r.error,
-      headers: maskedHeaders,
-      queryParams: rawQueryParams,
-      requestBody: r.testCase?.body || undefined,
+      error: r.error ? sanitizeErrorMessage(r.error, secretsToScrub) : null,
+      headers: redactHeaders(maskHeadersForClient(rawHeaders)),
+      queryParams: rawQueryParams ? maskQueryParamsForClient(rawQueryParams) : undefined,
+      requestBody: maskedBodyObj,
     };
   });
 

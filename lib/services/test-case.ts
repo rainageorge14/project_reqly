@@ -2,7 +2,21 @@ import { db } from "@/lib/db";
 import { getProjectById } from "@/lib/services/project";
 import { logAudit } from "@/lib/services/audit";
 import { GeneratedTestCase } from "@/lib/ai/schema";
-import { HttpMethod } from "@prisma/client";
+import {
+  decryptHeadersForServerExecution,
+  decryptQueryParamsForServerExecution,
+  decryptSensitiveJsonForServerExecution,
+  encryptSensitiveHeadersForStorage,
+  encryptSensitiveJsonForStorage,
+  encryptSensitiveQueryParamsForStorage,
+  maskHeadersForClient,
+  maskQueryParamsForClient,
+  maskSensitiveJsonForClient,
+  mergeHeadersPreservingMasked,
+  mergeJsonPreservingMasked,
+  mergeQueryParamsPreservingMasked,
+} from "@/lib/api-testing/credential-crypto";
+import { HttpMethod, Prisma } from "@prisma/client";
 
 export interface EnrichedTestCase {
   id: string;
@@ -53,9 +67,10 @@ export function enrichTestCase(record: {
     string,
     unknown
   >;
-  const headersObj = (record.headers && typeof record.headers === "object"
+  const rawHeadersObj = (record.headers && typeof record.headers === "object"
     ? record.headers
-    : {}) as Record<string, string>;
+    : {}) as Record<string, unknown>;
+  const headersObj = maskHeadersForClient(rawHeadersObj);
 
   const description =
     typeof bodyObj.description === "string"
@@ -72,7 +87,7 @@ export function enrichTestCase(record: {
       ? bodyObj.reasoning
       : `Synthesized ${record.category} verification for ${record.method} ${record.endpoint}.`;
 
-  const requestBody =
+  const rawRequestBody =
     "requestBody" in bodyObj
       ? bodyObj.requestBody
       : "payload" in bodyObj
@@ -80,11 +95,12 @@ export function enrichTestCase(record: {
       : bodyObj.data !== undefined
       ? bodyObj.data
       : null;
+  const requestBody = maskSensitiveJsonForClient(rawRequestBody);
 
-  const queryParams =
-    bodyObj.queryParams && typeof bodyObj.queryParams === "object"
-      ? (bodyObj.queryParams as Record<string, string>)
-      : {};
+  const rawQueryParams = (bodyObj.queryParams && typeof bodyObj.queryParams === "object"
+    ? bodyObj.queryParams
+    : {}) as Record<string, unknown>;
+  const queryParams = maskQueryParamsForClient(rawQueryParams);
 
   return {
     id: record.id,
@@ -102,6 +118,69 @@ export function enrichTestCase(record: {
     requestBody,
     queryParams,
     createdAt: record.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Server-execution-only test case hydration: decrypts stored AES-256-GCM credentials
+ * (or safely preserves legacy credentials) and extracts `secretsToScrub`.
+ * Never return the output of this helper directly to browser clients.
+ */
+export function enrichTestCaseForServerExecution(record: {
+  id: string;
+  projectId: string;
+  name: string;
+  method: HttpMethod;
+  endpoint: string;
+  category: string;
+  expectedStatus: number;
+  source: "MANUAL" | "AI_GENERATED";
+  headers: unknown;
+  body: unknown;
+  createdAt: Date;
+}): EnrichedTestCase & { secretsToScrub: string[] } {
+  const safeClientView = enrichTestCase(record);
+  const rawBodyObj = (record.body && typeof record.body === "object"
+    ? record.body
+    : {}) as Record<string, unknown>;
+  const rawHeadersObj = (record.headers && typeof record.headers === "object"
+    ? record.headers
+    : {}) as Record<string, unknown>;
+  const rawQueryParamsObj = (rawBodyObj.queryParams && typeof rawBodyObj.queryParams === "object"
+    ? rawBodyObj.queryParams
+    : {}) as Record<string, unknown>;
+
+  const decryptedHeaders = decryptHeadersForServerExecution(
+    rawHeadersObj,
+    record.projectId
+  );
+  const decryptedQueryParams = decryptQueryParamsForServerExecution(
+    rawQueryParamsObj,
+    record.projectId
+  );
+  const rawRequestBody =
+    "requestBody" in rawBodyObj
+      ? rawBodyObj.requestBody
+      : "payload" in rawBodyObj
+      ? rawBodyObj.payload
+      : rawBodyObj.data !== undefined
+      ? rawBodyObj.data
+      : null;
+  const decryptedRequestBody = decryptSensitiveJsonForServerExecution(
+    rawRequestBody,
+    record.projectId
+  );
+
+  return {
+    ...safeClientView,
+    headers: decryptedHeaders.headers,
+    queryParams: decryptedQueryParams.queryParams,
+    requestBody: decryptedRequestBody.value,
+    secretsToScrub: [
+      ...decryptedHeaders.secretsToScrub,
+      ...decryptedQueryParams.secretsToScrub,
+      ...decryptedRequestBody.secretsToScrub,
+    ],
   };
 }
 
@@ -197,13 +276,22 @@ export async function saveGeneratedTestCases(
           category: tc.category,
           expectedStatus: tc.expectedStatus,
           source: "AI_GENERATED",
-          headers: tc.requestData?.headers || {},
+          headers: encryptSensitiveHeadersForStorage(
+            tc.requestData?.headers || {},
+            projectId
+          ) as unknown as Prisma.InputJsonValue,
           body: {
             description: tc.description,
             expectedBehavior: tc.expectedBehavior,
             reasoning: tc.reasoning,
-            requestBody: tc.requestData?.body ?? null,
-            queryParams: tc.requestData?.queryParams ?? {},
+            requestBody: encryptSensitiveJsonForStorage(
+              tc.requestData?.body ?? null,
+              projectId
+            ) as Prisma.InputJsonValue,
+            queryParams: encryptSensitiveQueryParamsForStorage(
+              tc.requestData?.queryParams ?? {},
+              projectId
+            ) as unknown as Prisma.InputJsonValue,
             pathParams: tc.requestData?.pathParams ?? {},
           },
       })),
@@ -264,4 +352,103 @@ export async function clearProjectTestCases(
   });
 
   return { deletedCount: deleted.count };
+}
+
+export interface UpdateTestCaseInput {
+  name?: string;
+  method?: HttpMethod;
+  endpoint?: string;
+  expectedStatus?: number;
+  category?: string;
+  headers?: Record<string, unknown>;
+  queryParams?: Record<string, unknown>;
+  requestBody?: unknown;
+  description?: string;
+  expectedBehavior?: string;
+  reasoning?: string;
+}
+
+/**
+ * Safely updates a stored TestCase while preserving existing AES-256-GCM credentials
+ * whenever `[REDACTED]` placeholders are returned by client editors.
+ */
+export async function updateTestCase(
+  projectId: string,
+  testCaseId: string,
+  userId: string,
+  updates: UpdateTestCaseInput
+): Promise<EnrichedTestCase> {
+  const project = await getProjectById(projectId, userId);
+  if (!project) {
+    throw new Error("Project not found or unauthorized.");
+  }
+
+  const existing = await db.testCase.findFirst({
+    where: { id: testCaseId, projectId },
+  });
+  if (!existing) {
+    throw new Error("Test case not found in this project.");
+  }
+
+  const existingRawHeaders = (existing.headers && typeof existing.headers === "object"
+    ? existing.headers
+    : {}) as Record<string, unknown>;
+  const existingBody = (existing.body && typeof existing.body === "object"
+    ? existing.body
+    : {}) as Record<string, unknown>;
+  const existingRawQueryParams = (existingBody.queryParams &&
+  typeof existingBody.queryParams === "object"
+    ? existingBody.queryParams
+    : {}) as Record<string, unknown>;
+
+  const nextHeaders =
+    updates.headers !== undefined
+      ? mergeHeadersPreservingMasked(existingRawHeaders, updates.headers, projectId)
+      : existingRawHeaders;
+
+  const nextQueryParams =
+    updates.queryParams !== undefined
+      ? mergeQueryParamsPreservingMasked(
+          existingRawQueryParams,
+          updates.queryParams,
+          projectId
+        )
+      : existingRawQueryParams;
+
+  const nextBody: Record<string, unknown> = {
+    ...existingBody,
+    queryParams: nextQueryParams,
+  };
+  if (updates.requestBody !== undefined) {
+    nextBody.requestBody = mergeJsonPreservingMasked(
+      existingBody.requestBody,
+      updates.requestBody,
+      projectId
+    );
+  }
+  if (updates.description !== undefined) nextBody.description = updates.description;
+  if (updates.expectedBehavior !== undefined)
+    nextBody.expectedBehavior = updates.expectedBehavior;
+  if (updates.reasoning !== undefined) nextBody.reasoning = updates.reasoning;
+
+  const updated = await db.testCase.update({
+    where: { id: testCaseId },
+    data: {
+      name: updates.name ?? existing.name,
+      method: updates.method ?? existing.method,
+      endpoint: updates.endpoint ?? existing.endpoint,
+      expectedStatus: updates.expectedStatus ?? existing.expectedStatus,
+      category: updates.category ?? existing.category,
+      headers: nextHeaders as unknown as Prisma.InputJsonValue,
+      body: nextBody as unknown as Prisma.InputJsonValue,
+    },
+  });
+
+  await logAudit({
+    userId,
+    action: "TEST_CASE_UPDATE",
+    metadata: { projectId, testCaseId },
+  });
+
+  return enrichTestCase(updated);
 }
