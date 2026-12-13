@@ -1,3 +1,12 @@
+import type {
+  AiAnalysisProgressStage,
+  AiAnalysisTargetKind,
+  AiErrorCode,
+  AiEvidenceCatalogEntry,
+  AiFailureAnalysisOutput,
+  AiModelVerificationState,
+  AiProviderId,
+} from "./ai";
 import {
   AuthenticationConfiguration,
   AuthSecretStatus,
@@ -11,6 +20,7 @@ import {
   RequestBodyContentType,
   RequestConfiguration,
   RequestExecutionError,
+  RequestExecutionErrorCode,
   RequestHistoryEntry,
 } from "./api";
 import type {
@@ -43,7 +53,8 @@ import type {
 export type DashboardSectionId =
   | "request-builder"
   | "automated-tests"
-  | "security";
+  | "security"
+  | "ai-analysis";
 
 export type ActiveJobKind =
   | "manual-request"
@@ -153,6 +164,106 @@ export type DiscoveryPhaseStatus =
   | "cancelled"
   | "failed";
 
+export interface PublicAiModelOption {
+  id: string;
+  displayName: string;
+  description?: string;
+  supportsGenerateContent: true;
+  metadataVerifiedOnly: true;
+}
+
+export interface PublicAiProviderConfigView {
+  provider: AiProviderId;
+  hasApiKey: boolean;
+  selectedModel: string;
+  modelStatus: AiModelVerificationState;
+  availableModels: PublicAiModelOption[];
+  isDiscoveringModels: boolean;
+  isVerifyingModel: boolean;
+  lastVerifiedAt?: string;
+  lastError?: { code: AiErrorCode; message: string };
+}
+
+export interface PublicAiPreparedTargetView {
+  targetKind: AiAnalysisTargetKind;
+  targetId: string;
+  method: HttpMethod;
+  localPathTemplate: string;
+  sourceSummary: string;
+  observedStatus: number | null;
+  outcomeSummary: string;
+}
+
+export interface PublicAiPreparedPreview {
+  preparedId: string;
+  provider: AiProviderId;
+  model: string;
+  destinationHost: string;
+  target: PublicAiPreparedTargetView;
+  digestFingerprint: string;
+  promptSchemaVersion: string;
+  contextPreviewJson: string;
+  evidenceCatalog: AiEvidenceCatalogEntry[];
+  systemInstruction: string;
+  exactUserPrompt: string;
+  totalPromptBytes: number;
+  truncated: boolean;
+  forceRefresh?: boolean;
+  createdAt: string;
+  expiresAt?: string;
+}
+
+export interface PublicAiActiveJobView {
+  jobId: string;
+  stage: AiAnalysisProgressStage;
+  message: string;
+  attempt?: number;
+  maxAttempts?: number;
+}
+
+export interface PublicAiAnalysisResultView {
+  analysisId: string;
+  targetKind: AiAnalysisTargetKind;
+  targetId: string;
+  runId?: string;
+  scanId?: string;
+  targetLabel: string;
+  provider: AiProviderId;
+  model: string;
+  generatedAt: string;
+  digestFingerprint: string;
+  cached: boolean;
+  advisoryNotice: string;
+  deterministicEvidence: AiEvidenceCatalogEntry[];
+  analysis: AiFailureAnalysisOutput;
+  usage?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    totalTokenCount?: number;
+    latencyMs: number;
+  };
+}
+
+export interface ManualAnalysisCandidateView {
+  snapshotId: string;
+  endpointId?: string;
+  method: HttpMethod;
+  localPath: string;
+  status: number | null;
+  transportErrorCode?: RequestExecutionErrorCode;
+  capturedAt: string;
+}
+
+export interface PublicAiExtensionState {
+  providerConfig: PublicAiProviderConfigView;
+  preparedPreview?: PublicAiPreparedPreview;
+  activeJob?: PublicAiActiveJobView;
+  latestResult?: PublicAiAnalysisResultView;
+  selectedSessionAnalysisId?: string;
+  sessionHistory: PublicAiAnalysisResultView[];
+  lastError?: { code: string; message: string };
+}
+
 export interface ExtensionViewState {
   workspaceTrusted: boolean;
   hasWorkspace: boolean;
@@ -187,6 +298,9 @@ export interface ExtensionViewState {
   selectedHistoricalSecurityScanId?: string;
   endpointAuthPolicies?: Record<string, "required" | "public">;
   sensitiveEndpointIds?: string[];
+  // Phase 4E host-synchronized public AI projections (zero credentials/revisions/seals)
+  aiState?: PublicAiExtensionState;
+  latestManualAnalysisCandidate?: ManualAnalysisCandidateView;
 }
 
 export type WebviewToHostMessage =
@@ -284,6 +398,48 @@ export type WebviewToHostMessage =
         authPolicy?: "required" | "public" | "auto";
         sensitive?: boolean;
       };
+    }
+  | { type: "openAiAnalysisView" }
+  | {
+      type: "configureAiApiKey";
+      payload?: { mode?: "configure" | "replace" };
+    }
+  | { type: "clearAiApiKey" }
+  | { type: "discoverAiModels" }
+  | {
+      type: "selectAiModel";
+      payload: { model: string };
+    }
+  | {
+      type: "verifyAiModel";
+      payload?: { model?: string };
+    }
+  | {
+      type: "prepareAiAnalysis";
+      payload: {
+        targetKind: AiAnalysisTargetKind;
+        targetId: string;
+        runId?: string;
+        scanId?: string;
+        forceRefresh?: boolean;
+      };
+    }
+  | {
+      type: "confirmAiAnalysis";
+      payload: {
+        preparedId: string;
+        forceRefresh?: boolean;
+      };
+    }
+  | {
+      type: "declineAiAnalysis";
+      payload: { preparedId: string };
+    }
+  | { type: "cancelAiAnalysis" }
+  | { type: "clearAiCache" }
+  | {
+      type: "selectAiSessionResult";
+      payload: { analysisId: string };
     };
 
 export type HostToWebviewMessage =
@@ -316,6 +472,7 @@ export type HostToWebviewMessage =
   | { type: "authStatusUpdated"; payload: { status: AuthSecretStatus } }
   | { type: "testProgressUpdated"; payload: { progress: TestRunProgress } }
   | { type: "securityProgressUpdated"; payload: { progress: SecurityScanProgress } }
+  | { type: "aiProgressUpdated"; payload: { job: PublicAiActiveJobView } }
   | { type: "error"; payload: { code: string; message: string } };
 
 export const PROTOCOL_LIMITS = {
@@ -341,7 +498,14 @@ const DASHBOARD_SECTIONS: ReadonlySet<string> = new Set<DashboardSectionId>([
   "request-builder",
   "automated-tests",
   "security",
+  "ai-analysis",
 ]);
+const AI_TARGET_KINDS: ReadonlySet<string> = new Set<AiAnalysisTargetKind>([
+  "failed-test",
+  "security-finding",
+  "manual-response",
+]);
+const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 const TEST_GENERATION_SCOPES: ReadonlySet<string> = new Set([
   "endpoint",
   "selected",
@@ -703,6 +867,11 @@ export function validateWebviewToHostMessage(
     case "requestCurrentState":
     case "openTestsView":
     case "openSecurityView":
+    case "openAiAnalysisView":
+    case "clearAiApiKey":
+    case "discoverAiModels":
+    case "cancelAiAnalysis":
+    case "clearAiCache":
     case "cancelTestRun":
     case "loadTestResults":
     case "loadTestHistory":
@@ -735,6 +904,208 @@ export function validateWebviewToHostMessage(
         message: {
           type: "setDashboardSection",
           payload: { section: raw.payload.section as DashboardSectionId },
+        },
+      };
+    }
+
+    case "configureAiApiKey": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "configureAiApiKey");
+      if (topErr) return { valid: false, reason: topErr };
+      if (raw.payload === undefined) {
+        return { valid: true, message: { type: "configureAiApiKey" } };
+      }
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "configureAiApiKey.payload must be an object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["mode"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      if (
+        raw.payload.mode !== undefined &&
+        raw.payload.mode !== "configure" &&
+        raw.payload.mode !== "replace"
+      ) {
+        return { valid: false, reason: "payload.mode must be 'configure' or 'replace'." };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "configureAiApiKey",
+          payload: { mode: raw.payload.mode as "configure" | "replace" | undefined },
+        },
+      };
+    }
+
+    case "selectAiModel": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "selectAiModel");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "selectAiModel requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["model"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      if (
+        typeof raw.payload.model !== "string" ||
+        raw.payload.model.includes("..") ||
+        !SAFE_MODEL_ID_PATTERN.test(raw.payload.model)
+      ) {
+        return { valid: false, reason: "payload.model must be a valid Gemini model identifier." };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "selectAiModel",
+          payload: { model: raw.payload.model },
+        },
+      };
+    }
+
+    case "verifyAiModel": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "verifyAiModel");
+      if (topErr) return { valid: false, reason: topErr };
+      if (raw.payload === undefined) {
+        return { valid: true, message: { type: "verifyAiModel" } };
+      }
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "verifyAiModel.payload must be an object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["model"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      if (raw.payload.model !== undefined) {
+        if (
+          typeof raw.payload.model !== "string" ||
+          raw.payload.model.includes("..") ||
+          !SAFE_MODEL_ID_PATTERN.test(raw.payload.model)
+        ) {
+          return { valid: false, reason: "payload.model must be a valid Gemini model identifier." };
+        }
+      }
+      return {
+        valid: true,
+        message: {
+          type: "verifyAiModel",
+          payload: { model: raw.payload.model as string | undefined },
+        },
+      };
+    }
+
+    case "prepareAiAnalysis": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "prepareAiAnalysis");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "prepareAiAnalysis requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(
+        raw.payload,
+        ["targetKind", "targetId", "runId", "scanId", "forceRefresh"],
+        "payload"
+      );
+      if (pErr) return { valid: false, reason: pErr };
+      if (
+        typeof raw.payload.targetKind !== "string" ||
+        !AI_TARGET_KINDS.has(raw.payload.targetKind)
+      ) {
+        return {
+          valid: false,
+          reason: "payload.targetKind must be 'failed-test', 'security-finding', or 'manual-response'.",
+        };
+      }
+      const targetErr = validateSafeRequestId(raw.payload.targetId, "payload.targetId");
+      if (targetErr) return { valid: false, reason: targetErr };
+      if (raw.payload.runId !== undefined) {
+        const err = validateSafeRequestId(raw.payload.runId, "payload.runId");
+        if (err) return { valid: false, reason: err };
+      }
+      if (raw.payload.scanId !== undefined) {
+        const err = validateSafeRequestId(raw.payload.scanId, "payload.scanId");
+        if (err) return { valid: false, reason: err };
+      }
+      if (
+        raw.payload.forceRefresh !== undefined &&
+        typeof raw.payload.forceRefresh !== "boolean"
+      ) {
+        return { valid: false, reason: "payload.forceRefresh must be boolean." };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "prepareAiAnalysis",
+          payload: {
+            targetKind: raw.payload.targetKind as AiAnalysisTargetKind,
+            targetId: raw.payload.targetId as string,
+            runId: raw.payload.runId as string | undefined,
+            scanId: raw.payload.scanId as string | undefined,
+            forceRefresh: raw.payload.forceRefresh,
+          },
+        },
+      };
+    }
+
+    case "confirmAiAnalysis": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "confirmAiAnalysis");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "confirmAiAnalysis requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(
+        raw.payload,
+        ["preparedId", "forceRefresh"],
+        "payload"
+      );
+      if (pErr) return { valid: false, reason: pErr };
+      const idErr = validateSafeRequestId(raw.payload.preparedId, "payload.preparedId");
+      if (idErr) return { valid: false, reason: idErr };
+      if (
+        raw.payload.forceRefresh !== undefined &&
+        typeof raw.payload.forceRefresh !== "boolean"
+      ) {
+        return { valid: false, reason: "payload.forceRefresh must be boolean." };
+      }
+      return {
+        valid: true,
+        message: {
+          type: "confirmAiAnalysis",
+          payload: {
+            preparedId: raw.payload.preparedId as string,
+            forceRefresh: raw.payload.forceRefresh,
+          },
+        },
+      };
+    }
+
+    case "declineAiAnalysis": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "declineAiAnalysis");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "declineAiAnalysis requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["preparedId"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      const idErr = validateSafeRequestId(raw.payload.preparedId, "payload.preparedId");
+      if (idErr) return { valid: false, reason: idErr };
+      return {
+        valid: true,
+        message: {
+          type: "declineAiAnalysis",
+          payload: { preparedId: raw.payload.preparedId as string },
+        },
+      };
+    }
+
+    case "selectAiSessionResult": {
+      const topErr = rejectUnexpectedKeys(raw, ["type", "payload"], "selectAiSessionResult");
+      if (topErr) return { valid: false, reason: topErr };
+      if (!isPlainObject(raw.payload)) {
+        return { valid: false, reason: "selectAiSessionResult requires a payload object." };
+      }
+      const pErr = rejectUnexpectedKeys(raw.payload, ["analysisId"], "payload");
+      if (pErr) return { valid: false, reason: pErr };
+      const idErr = validateSafeRequestId(raw.payload.analysisId, "payload.analysisId");
+      if (idErr) return { valid: false, reason: idErr };
+      return {
+        valid: true,
+        message: {
+          type: "selectAiSessionResult",
+          payload: { analysisId: raw.payload.analysisId as string },
         },
       };
     }

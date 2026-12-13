@@ -27,13 +27,15 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
       <header className="sidebar-header">
         <div className="sidebar-brand">
           {iconUri && (
-            <img
-              src={iconUri}
-              alt="Reqly logo"
-              className="reqly-logo-sm"
-              width={20}
-              height={20}
-            />
+            <span className="reqly-logo-frame reqly-logo-frame-sm" aria-hidden="true">
+              <img
+                src={iconUri}
+                alt=""
+                className="reqly-logo-sm"
+                width={18}
+                height={18}
+              />
+            </span>
           )}
           <div className="sidebar-brand-text">
             <span className="sidebar-title">Reqly</span>
@@ -59,7 +61,13 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
               ? "nav-active"
               : ""
           }`}
+          aria-current={
+            (state.activeSection ?? "request-builder") === "request-builder"
+              ? "page"
+              : undefined
+          }
           onClick={() => postToHost({ type: "openDashboardPanel" })}
+          title="Open Request Builder"
         >
           Builder
         </button>
@@ -68,7 +76,11 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
           className={`btn-secondary btn-xs ${
             state.activeSection === "automated-tests" ? "nav-active" : ""
           }`}
+          aria-current={
+            state.activeSection === "automated-tests" ? "page" : undefined
+          }
           onClick={() => postToHost({ type: "openTestsView" })}
+          title="Open Automated Tests"
         >
           Tests
           {state.generatedTests && state.generatedTests.length > 0
@@ -80,12 +92,25 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
           className={`btn-secondary btn-xs ${
             state.activeSection === "security" ? "nav-active" : ""
           }`}
+          aria-current={state.activeSection === "security" ? "page" : undefined}
           onClick={() => postToHost({ type: "openSecurityView" })}
+          title="Open Security Dashboard"
         >
           Security
           {state.securityScore?.score !== null && state.securityScore?.score !== undefined
             ? ` (${state.securityScore.score})`
             : ""}
+        </button>
+        <button
+          type="button"
+          className={`btn-secondary btn-xs ${
+            state.activeSection === "ai-analysis" ? "nav-active" : ""
+          }`}
+          aria-current={state.activeSection === "ai-analysis" ? "page" : undefined}
+          onClick={() => postToHost({ type: "openAiAnalysisView" })}
+          title="Open AI Failure Analysis"
+        >
+          AI
         </button>
       </nav>
 

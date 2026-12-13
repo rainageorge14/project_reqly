@@ -106,6 +106,11 @@ export const RequestBuilder: React.FC<RequestBuilderProps> = ({
               path: e.target.value,
             })
           }
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && canSend) {
+              onSend();
+            }
+          }}
           placeholder="/api/endpoint"
           aria-label="Endpoint path"
         />
