@@ -76,7 +76,10 @@
     "compile": "node esbuild.mjs",
     "test": "node tests/run-tests.mjs",
     "package": "npm run typecheck && node esbuild.mjs --production",
-    "vscode:prepublish": "npm run package"
+    "vscode:prepublish": "npm run package",
+    "vsix:list": "vsce ls --no-dependencies",
+    "vsix:pack": "node scripts/package-vsix.mjs",
+    "vsix:validate": "node scripts/validate-vsix.mjs"
   },
   "dependencies": {
     "react": "19.2.8",
@@ -88,6 +91,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.0"
   }

@@ -4,6 +4,8 @@ node_modules/**
 src/**
 webview/**
 tests/**
+scripts/**
+artifacts/**
 esbuild.mjs
 tsconfig.json
 tsconfig.webview.json
@@ -17,4 +19,5 @@ dist/**/*.map
 .env
 .env.*
 *.vsix
+**/*.vsix
 **/*.log
