@@ -42,6 +42,17 @@ const SCAN_CATEGORIES: Array<{ id: SecurityCheckCategory; label: string }> = [
   { id: "tls-transport", label: "TLS / Transport" },
 ];
 
+const CHECK_OUTCOME_BADGE: Record<string, string> = {
+  passed: "badge-ok",
+  finding: "badge-warn",
+  inconclusive: "badge-warn",
+  cancelled: "badge-warn",
+  error: "badge-fail",
+  untested: "badge-neutral",
+  skipped: "badge-neutral",
+  "not-applicable": "badge-neutral",
+};
+
 export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
   state,
   selectedEndpoint,
@@ -198,6 +209,7 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
             <label key={cat.id} className="checkbox-inline">
               <input
                 type="checkbox"
+                className="reqly-checkbox"
                 checked={selectedCategories.includes(cat.id)}
                 disabled={isJobRunning}
                 onChange={() => toggleCategory(cat.id)}
@@ -205,7 +217,10 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
               <span>{cat.label}</span>
             </label>
           ))}
-          <span className="reqly-pill badge-neutral">
+          <span
+            className="reqly-pill badge-neutral"
+            title="Dual-identity cross-user access control probes are deferred until distinct test identities and resource ownership policies are configured."
+          >
             Authorization (Dual-Identity): Untested / Deferred
           </span>
         </div>
@@ -214,6 +229,7 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
           <label className="checkbox-inline">
             <input
               type="checkbox"
+              className="reqly-checkbox"
               checked={allowMutating}
               disabled={isJobRunning}
               onChange={(e) => setAllowMutating(e.target.checked)}
@@ -263,6 +279,7 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
               <label className="checkbox-inline">
                 <input
                   type="checkbox"
+                  className="reqly-checkbox"
                   checked={isSelectedSensitive}
                   disabled={isJobRunning}
                   onChange={(e) =>
@@ -321,7 +338,13 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
             ) : (
               <span className="score-withheld">Withheld</span>
             )}
-            <span className="reqly-pill badge-neutral">
+            <span
+              className={`reqly-pill ${
+                scoreSummary && scoreSummary.score !== null
+                  ? "badge-info"
+                  : "badge-warn"
+              }`}
+            >
               {scoreSummary?.scoreLabel ?? "Unscanned"}
             </span>
           </div>
@@ -699,7 +722,11 @@ export const SecurityDashboard: React.FC<SecurityDashboardProps> = ({
                           </td>
                           <td className="col-category">{check.category}</td>
                           <td className="col-outcome">
-                            <span className="reqly-pill badge-neutral">
+                            <span
+                              className={`reqly-pill ${
+                                CHECK_OUTCOME_BADGE[check.outcome] ?? "badge-neutral"
+                              }`}
+                            >
                               {check.outcome}
                             </span>
                           </td>
