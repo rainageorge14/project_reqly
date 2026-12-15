@@ -1,6 +1,6 @@
 # Installation & Setup Guide
 
-> **Distribution Notice:** **Reqly — API Testing & Security** (`v0.1.0`, temporary publisher `reqly-dev`) is not yet published to the Visual Studio Marketplace, and no VSIX archive has been distributed yet. Public distribution and licensing remain pending approval.
+> **Distribution Notice:** **Reqly — API Testing & Security** (`v0.1.0`, extension ID `rainageorge.reqly`, MIT-licensed for extension scope) is prepared for initial distribution via **GitHub Releases**, with Visual Studio Marketplace and Open VSX planned afterward. No public release is published yet, and final manual installation verification of the licensed candidate `.vsix` remains required.
 
 ---
 
@@ -11,26 +11,33 @@
 - **Node.js & npm (for local source development):** Node.js 20+ recommended (`target: "node20"` in `esbuild.mjs`).
 - **Trusted Local Workspace:** A local directory (`file://` scheme) granted Workspace Trust when working with project files or running requests.
 
-> **Google Antigravity Compatibility:** Antigravity IDE installation and runtime behavior are **pending runtime verification** and are not yet supported or verified.
+> **Single-VSIX Cross-IDE Compatibility:** Prior pre-licensing local VSIX builds passed manual runtime checks in both desktop VS Code (`1.150.0`) and Google Antigravity IDE using the same single VSIX architecture. Final manual verification of `rainageorge.reqly` in isolated profiles is documented below.
 
 ---
 
-## 2. Planned VSIX Installation (Once Packaged)
+## 2. Installing the Local Candidate VSIX
 
-Once a VSIX file is built locally or distributed:
+### Pre-Install Note on `reqly-dev.reqly`
 
-### Via VS Code UI
+Switching `"publisher"` from `reqly-dev` to `rainageorge` creates a distinct extension ID (`rainageorge.reqly`). VS Code and Antigravity do **not** migrate workspace state or `SecretStorage` credentials automatically between publisher IDs. Remove or disable `reqly-dev.reqly` inside your isolated test profile before installing `rainageorge.reqly`, and reconfigure target API or Gemini BYOK secrets as needed.
+
+### Via IDE UI
 
 1. Open the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`).
 2. Select the `...` (**Views and More Actions**) menu in the top-right corner of the Extensions panel.
 3. Click **Extensions: Install from VSIX...**.
-4. Choose the `.vsix` file (for example, `reqly-0.1.0.vsix`) and reload VS Code if prompted.
+4. Choose `extension\artifacts\release-candidate\reqly-0.1.0.vsix` and reload the window if prompted.
 
-### Via PowerShell CLI (Example Placeholder)
+### Via PowerShell CLI (VS Code & Antigravity)
 
 ```powershell
-# Placeholder example filename — substitute the actual built .vsix path when available
-code --install-extension .\reqly-0.1.0.vsix
+# Desktop VS Code (isolated testing profile example)
+code --profile "reqly-verify" --uninstall-extension reqly-dev.reqly
+code --profile "reqly-verify" --install-extension ".\extension\artifacts\release-candidate\reqly-0.1.0.vsix"
+
+# Google Antigravity (use `antigravity` CLI if available on PATH, or UI Install from VSIX...)
+antigravity --profile "reqly-verify" --uninstall-extension reqly-dev.reqly
+antigravity --profile "reqly-verify" --install-extension ".\extension\artifacts\release-candidate\reqly-0.1.0.vsix"
 ```
 
 ---
@@ -104,7 +111,8 @@ Gemini failure analysis is completely optional; all discovery, manual execution,
 
 ### Updating
 
-- From a future `.vsix` build: install the newer `.vsix` file via **Extensions: Install from VSIX...** or `code --install-extension <path-to-new.vsix>`.
+- From a newer `.vsix` build: install the newer `.vsix` file via **Extensions: Install from VSIX...** or `code --install-extension <path-to-new.vsix>`.
+- Upgrading from `reqly-dev.reqly` to `rainageorge.reqly` installs a separate extension ID; uninstall `reqly-dev.reqly` cleanly if no longer needed and re-enter any credentials under `rainageorge.reqly`.
 - From source: pull updates, run `npm ci`, and re-run `npm run compile` (or `npm run package`).
 
 ### Uninstalling & Cleaning Up Data
@@ -112,7 +120,7 @@ Gemini failure analysis is completely optional; all discovery, manual execution,
 - Uninstall via VS Code Extensions UI or PowerShell:
 
   ```powershell
-  code --uninstall-extension reqly-dev.reqly
+  code --uninstall-extension rainageorge.reqly
   ```
 
 > **Important Retention Note:** Uninstalling a VS Code extension does **not** automatically erase all stored entries from VS Code `SecretStorage`, `workspaceState`, or the extension storage directory (`request-history-*.json`, `test-storage-*.json`, `security-storage-*.json`).
@@ -127,6 +135,8 @@ Gemini failure analysis is completely optional; all discovery, manual execution,
 ## Related Documentation
 
 - [README](../README.md)
+- **MIT License:** `LICENSE` (`LICENSE.txt` inside packaged `.vsix`)
+- [Third-Party Notices](../THIRD_PARTY_NOTICES.txt)
 - [Privacy Documentation](PRIVACY.md)
 - [Security Architecture](SECURITY.md)
 - [Troubleshooting Guide](TROUBLESHOOTING.md)

@@ -1,6 +1,6 @@
 # Security Architecture & Boundaries
 
-This document details the enforced security controls, verified numeric boundaries, and limitations of **Reqly — API Testing & Security (`v0.1.0`)**.
+This document details the enforced security controls, verified numeric boundaries, and limitations of **Reqly — API Testing & Security (`rainageorge.reqly`, `v0.1.0`)**.
 
 ---
 
@@ -102,6 +102,8 @@ All state-changing HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`) require expli
 ## Related Documentation
 
 - [README](../README.md)
+- **MIT License:** `LICENSE` (`LICENSE.txt` inside packaged `.vsix`)
+- [Third-Party Notices](../THIRD_PARTY_NOTICES.txt)
 - [Installation Guide](INSTALLATION.md)
 - [Privacy Documentation](PRIVACY.md)
 - [Troubleshooting Guide](TROUBLESHOOTING.md)

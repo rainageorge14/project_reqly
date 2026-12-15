@@ -20,7 +20,7 @@ function resolveExtensionRoot(): string {
 const extensionRoot = resolveExtensionRoot();
 
 describe("Phase 5C — Extension Release Metadata & Branding Integrity", () => {
-  it("declares valid identity, categories, keywords, repository metadata, and excludes unapproved license", () => {
+  it("declares valid release identity, MIT license, categories, keywords, and repository metadata", () => {
     const pkg = JSON.parse(
       fs.readFileSync(path.join(extensionRoot, "package.json"), "utf8")
     ) as Record<string, unknown>;
@@ -28,9 +28,9 @@ describe("Phase 5C — Extension Release Metadata & Branding Integrity", () => {
     assert.equal(pkg.name, "reqly");
     assert.equal(pkg.displayName, "Reqly — API Testing & Security");
     assert.equal(pkg.version, "0.1.0");
-    assert.equal(pkg.publisher, "reqly-dev");
+    assert.equal(pkg.publisher, "rainageorge");
     assert.equal((pkg.engines as Record<string, string>)?.vscode, "^1.90.0");
-    assert.equal("license" in pkg, false, "Must not declare an unapproved license");
+    assert.equal(pkg.license, "MIT");
     assert.equal("browser" in pkg, false, "Must not declare browser web extension entrypoint");
 
     assert.equal(typeof pkg.description, "string");
@@ -107,5 +107,58 @@ describe("Phase 5C — Extension Release Metadata & Branding Integrity", () => {
     const svgContent = fs.readFileSync(path.join(extensionRoot, activityIcon!), "utf8");
     assert.ok(svgContent.includes("<svg"));
     assert.ok(svgContent.includes('fill="currentColor"'));
+  });
+
+  it("includes extension-scoped MIT LICENSE covering extension/ and six shared lib/openapi files only", () => {
+    const licensePath = path.join(extensionRoot, "LICENSE");
+    assert.equal(fs.existsSync(licensePath), true, "extension/LICENSE must exist");
+    const repoRoot = path.resolve(extensionRoot, "..");
+    assert.equal(
+      fs.existsSync(path.join(repoRoot, "LICENSE")),
+      false,
+      "Root repository LICENSE must not exist (extension-only scope)"
+    );
+
+    const licenseText = fs.readFileSync(licensePath, "utf8");
+    assert.ok(licenseText.includes("MIT License"));
+    assert.ok(licenseText.includes("Copyright (c) 2026 Raina George"));
+    assert.ok(licenseText.includes("LICENSING SCOPE STATEMENT"));
+    for (const sharedPath of [
+      "lib/openapi/index.ts",
+      "lib/openapi/normalizer.ts",
+      "lib/openapi/parser.ts",
+      "lib/openapi/resolver.ts",
+      "lib/openapi/validator.ts",
+      "lib/openapi/types.ts",
+    ]) {
+      assert.ok(
+        licenseText.includes(sharedPath),
+        `extension/LICENSE must enumerate ${sharedPath}`
+      );
+    }
+  });
+
+  it("includes THIRD_PARTY_NOTICES.txt for all five bundled runtime dependencies", () => {
+    const noticesPath = path.join(extensionRoot, "THIRD_PARTY_NOTICES.txt");
+    assert.equal(
+      fs.existsSync(noticesPath),
+      true,
+      "extension/THIRD_PARTY_NOTICES.txt must exist"
+    );
+    const text = fs.readFileSync(noticesPath, "utf8");
+    for (const required of [
+      "react (version 19.2.8)",
+      "react-dom (version 19.2.8)",
+      "scheduler (version 0.27.0",
+      "yaml (version 2.9.1)",
+      "typescript (version 5.9.3)",
+      "Copyright (c) Meta Platforms, Inc. and affiliates.",
+      "Copyright Eemeli Aro <eemeli@gmail.com>",
+      "Apache License",
+      "Version 2.0, January 2004",
+      "TypeScript ThirdPartyNotices",
+    ]) {
+      assert.ok(text.includes(required), `THIRD_PARTY_NOTICES.txt missing "${required}"`);
+    }
   });
 });

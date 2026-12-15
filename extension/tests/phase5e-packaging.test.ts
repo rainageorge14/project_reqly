@@ -116,6 +116,8 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
 
     for (const expectedFile of [
       "package.json",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.txt",
       "README.md",
       "CHANGELOG.md",
       "docs/INSTALLATION.md",
@@ -169,11 +171,16 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
       };
     };
 
-    const vsixPath = path.join(extensionRoot, "artifacts", "reqly-0.1.0.vsix");
+    const vsixPath = path.join(
+      extensionRoot,
+      "artifacts",
+      "final-review",
+      "reqly-0.1.0.vsix"
+    );
     assert.equal(
       fs.existsSync(vsixPath),
       true,
-      "Generated artifacts/reqly-0.1.0.vsix must exist for validation"
+      "Generated artifacts/final-review/reqly-0.1.0.vsix must exist for validation"
     );
 
     const summary = mod.validateVsixArchive(vsixPath);
@@ -181,6 +188,18 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
     assert.equal(summary.sha256.length, 64);
     assert.ok(summary.entries.some((e) => e.name === "extension/dist/ts-compiler.cjs"));
     assert.ok(summary.entries.some((e) => e.name === "extension/docs/PRIVACY.md"));
+    assert.ok(
+      summary.entries.some(
+        (e) =>
+          e.name.toLowerCase() === "extension/license.txt" ||
+          e.name.toLowerCase() === "extension/license"
+      )
+    );
+    assert.ok(
+      summary.entries.some(
+        (e) => e.name.toLowerCase() === "extension/third_party_notices.txt"
+      )
+    );
 
     // Extract actual VSIX archive into isolated temp dir and run standalone activation + discovery smoke check
     const extractDir = fs.mkdtempSync(path.join(os.tmpdir(), "reqly-vsix-smoke-"));
@@ -190,6 +209,43 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
         const dest = path.join(extractDir, ...entry.name.split("/"));
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         fs.writeFileSync(dest, entry.data);
+      }
+
+      // Verify all non-HTTP relative links inside extracted VSIX docs resolve cleanly without broken ../LICENSE links
+      const exactEntries = new Set(archiveEntries.map((e) => e.name));
+      const lowerEntries = new Set(archiveEntries.map((e) => e.name.toLowerCase()));
+      const linkRx = /!?\[[^\]]*\]\(([^)]+)\)/g;
+      for (const entry of archiveEntries) {
+        if (!entry.name.startsWith("extension/docs/") || !entry.name.endsWith(".md")) {
+          continue;
+        }
+        const docText = entry.data.toString("utf8");
+        assert.equal(
+          docText.includes("](../LICENSE)"),
+          false,
+          `${entry.name} must not contain broken relative ../LICENSE link inside VSIX`
+        );
+        let match: RegExpExecArray | null;
+        while ((match = linkRx.exec(docText)) !== null) {
+          const target = match[1].split("#")[0].trim();
+          if (!target || /^https?:\/\//i.test(target)) continue;
+          const resolved = path.posix.normalize(
+            path.posix.join(path.posix.dirname(entry.name), target)
+          );
+          if (target === "../README.md") {
+            assert.equal(
+              lowerEntries.has(resolved.toLowerCase()),
+              true,
+              `${entry.name} target ${target} missing even case-insensitively (${resolved})`
+            );
+          } else {
+            assert.equal(
+              exactEntries.has(resolved),
+              true,
+              `${entry.name} relative link target ${target} does not match exact VSIX entry ${resolved}`
+            );
+          }
+        }
       }
 
       const extDir = path.join(extractDir, "extension");
@@ -380,6 +436,330 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
     assert.throws(
       () => mod.validateVsixArchive(path.join(os.tmpdir(), "missing-reqly.vsix")),
       /not found/i
+    );
+  });
+
+  it("enforces safe artifact paths, overwrite protection, missing-legal rejection, and preserves reviewed artifacts", async () => {
+    const crypto = await import("node:crypto");
+    const zlib = await import("node:zlib");
+    const packUrl = pathToFileURL(
+      path.join(extensionRoot, "scripts", "package-vsix.mjs")
+    ).href;
+    const validatorUrl = pathToFileURL(
+      path.join(extensionRoot, "scripts", "validate-vsix.mjs")
+    ).href;
+
+    const packMod = (await import(packUrl)) as {
+      resolveSafeArtifactOutputPath: (rawOut?: string, root?: string) => string;
+      assertPackagingLegalPrerequisites: (root?: string) => void;
+      ensureArtifactDestinationDoesNotOverwrite: (
+        dest: string,
+        allowOverwrite?: boolean
+      ) => void;
+    };
+    const valMod = (await import(validatorUrl)) as {
+      validateVsixArchive: (vsixPath: string) => unknown;
+    };
+
+    // 1. Unsafe / traversal / drive-relative / UNC / ADS / non-vsix / protected artifact output paths rejected
+    assert.throws(() => packMod.resolveSafeArtifactOutputPath("", extensionRoot), /empty path/i);
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("artifacts/bad\0.vsix", extensionRoot),
+      /control characters/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("C:bad.vsix", extensionRoot),
+      /drive-relative/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("\\\\server\\share\\bad.vsix", extensionRoot),
+      /UNC or device paths/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("//server/share/bad.vsix", extensionRoot),
+      /UNC or device paths/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("artifacts/bad.vsix:ads", extensionRoot),
+      /segment|vsix/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("artifacts/bad.vsix.", extensionRoot),
+      /segment|vsix/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("../outside.vsix", extensionRoot),
+      /inside extension\/artifacts/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("artifacts/../outside.vsix", extensionRoot),
+      /inside extension\/artifacts/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("src/bad.vsix", extensionRoot),
+      /inside extension\/artifacts/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("artifacts/bad.txt", extensionRoot),
+      /\.vsix/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("artifacts/reqly-0.1.0.vsix", extensionRoot),
+      /protected previously reviewed artifact/i
+    );
+    assert.throws(
+      () => packMod.resolveSafeArtifactOutputPath("artifacts/REQLY-0.1.0.VSIX", extensionRoot),
+      /protected previously reviewed artifact/i
+    );
+    assert.throws(
+      () =>
+        packMod.resolveSafeArtifactOutputPath(
+          "artifacts/reqly-0.1.0-theme-refinement.vsix",
+          extensionRoot
+        ),
+      /protected previously reviewed artifact/i
+    );
+    assert.throws(
+      () =>
+        packMod.resolveSafeArtifactOutputPath(
+          "artifacts/release-candidate/reqly-0.1.0.vsix",
+          extensionRoot
+        ),
+      /protected previously reviewed artifact/i
+    );
+
+    // 2. Existing artifact overwrite prevented unless explicitly overridden, plus symlink/junction & dir containment
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "reqly-pack-guard-"));
+    try {
+      const existingDummy = path.join(tmpDir, "existing.vsix");
+      fs.writeFileSync(existingDummy, "dummy");
+      assert.throws(
+        () => packMod.ensureArtifactDestinationDoesNotOverwrite(existingDummy, false),
+        /Refusing to overwrite existing VSIX artifact/i
+      );
+      assert.throws(
+        () =>
+          packMod.ensureArtifactDestinationDoesNotOverwrite(
+            path.join(extensionRoot, "artifacts", "reqly-0.1.0.vsix"),
+            true
+          ),
+        /protected previously reviewed artifact/i
+      );
+
+      // Isolated fake extension root for symlink / junction / directory / dangling target negative tests
+      const fakeRoot = path.join(tmpDir, "fake-ext");
+      const externalDir = path.join(tmpDir, "external-target");
+      const fakeArtifacts = path.join(fakeRoot, "artifacts");
+      fs.mkdirSync(fakeArtifacts, { recursive: true });
+      fs.mkdirSync(externalDir, { recursive: true });
+
+      const existingDirTarget = path.join(fakeArtifacts, "dir.vsix");
+      fs.mkdirSync(existingDirTarget, { recursive: true });
+      assert.throws(
+        () => packMod.resolveSafeArtifactOutputPath("artifacts/dir.vsix", fakeRoot),
+        /cannot be a symlink, junction, or directory/i
+      );
+
+      const linkType = process.platform === "win32" ? "junction" : "dir";
+      const escapedParentLink = path.join(fakeArtifacts, "escape-link");
+      fs.symlinkSync(externalDir, escapedParentLink, linkType);
+      assert.throws(
+        () => packMod.resolveSafeArtifactOutputPath("artifacts/escape-link/out.vsix", fakeRoot),
+        /symlinks, junctions, and non-directories are not allowed/i
+      );
+
+      const linkedRoot = path.join(tmpDir, "linked-artifacts-ext");
+      fs.mkdirSync(linkedRoot, { recursive: true });
+      fs.symlinkSync(externalDir, path.join(linkedRoot, "artifacts"), linkType);
+      assert.throws(
+        () => packMod.resolveSafeArtifactOutputPath("artifacts/sub/out.vsix", linkedRoot),
+        /must be a real directory, not a symlink or junction/i
+      );
+
+      // Dangling file symlink detection (when OS allows file symlinks)
+      const danglingTarget = path.join(fakeArtifacts, "dangling.vsix");
+      let fileSymlinkCreated = false;
+      try {
+        fs.symlinkSync(path.join(externalDir, "nonexistent.vsix"), danglingTarget, "file");
+        fileSymlinkCreated = true;
+      } catch {
+        // Windows without Developer Mode / elevated privilege may forbid file symlinks cleanly
+      }
+      if (fileSymlinkCreated) {
+        assert.throws(
+          () => packMod.resolveSafeArtifactOutputPath("artifacts/dangling.vsix", fakeRoot),
+          /symlink, junction, or directory/i
+        );
+      }
+
+      // 3. Missing LICENSE / THIRD_PARTY_NOTICES.txt pre-pack rejection
+      fs.writeFileSync(path.join(tmpDir, "THIRD_PARTY_NOTICES.txt"), "ok");
+      assert.throws(
+        () => packMod.assertPackagingLegalPrerequisites(tmpDir),
+        /Missing required legal file.*LICENSE/i
+      );
+      fs.writeFileSync(path.join(tmpDir, "LICENSE"), "MIT License");
+      fs.rmSync(path.join(tmpDir, "THIRD_PARTY_NOTICES.txt"));
+      assert.throws(
+        () => packMod.assertPackagingLegalPrerequisites(tmpDir),
+        /Missing required legal file.*THIRD_PARTY_NOTICES\.txt/i
+      );
+
+      // 4. Synthetic VSIX archives missing LICENSE or THIRD_PARTY_NOTICES.txt or containing forbidden entries fail validation
+      const writeStoredZip = (zipPath: string, entries: Array<{ name: string; data: Buffer }>) => {
+        const localParts: Buffer[] = [];
+        const centralParts: Buffer[] = [];
+        let offset = 0;
+
+        for (const e of entries) {
+          const nameBuf = Buffer.from(e.name, "utf8");
+          const crc = zlib.crc32(e.data) >>> 0;
+          const local = Buffer.alloc(30 + nameBuf.length);
+          local.writeUInt32LE(0x04034b50, 0);
+          local.writeUInt16LE(20, 4);
+          local.writeUInt16LE(0, 6);
+          local.writeUInt16LE(0, 8);
+          local.writeUInt16LE(0, 10);
+          local.writeUInt16LE(0, 12);
+          local.writeUInt32LE(crc, 14);
+          local.writeUInt32LE(e.data.length, 18);
+          local.writeUInt32LE(e.data.length, 22);
+          local.writeUInt16LE(nameBuf.length, 26);
+          local.writeUInt16LE(0, 28);
+          nameBuf.copy(local, 30);
+
+          const central = Buffer.alloc(46 + nameBuf.length);
+          central.writeUInt32LE(0x02014b50, 0);
+          central.writeUInt16LE(20, 4);
+          central.writeUInt16LE(20, 6);
+          central.writeUInt16LE(0, 8);
+          central.writeUInt16LE(0, 10);
+          central.writeUInt16LE(0, 12);
+          central.writeUInt16LE(0, 14);
+          central.writeUInt32LE(crc, 16);
+          central.writeUInt32LE(e.data.length, 20);
+          central.writeUInt32LE(e.data.length, 24);
+          central.writeUInt16LE(nameBuf.length, 28);
+          central.writeUInt16LE(0, 30);
+          central.writeUInt16LE(0, 32);
+          central.writeUInt16LE(0, 34);
+          central.writeUInt16LE(0, 36);
+          central.writeUInt32LE(0, 38);
+          central.writeUInt32LE(offset, 42);
+          nameBuf.copy(central, 46);
+
+          localParts.push(local, e.data);
+          centralParts.push(central);
+          offset += local.length + e.data.length;
+        }
+
+        const centralBuf = Buffer.concat(centralParts);
+        const eocd = Buffer.alloc(22);
+        eocd.writeUInt32LE(0x06054b50, 0);
+        eocd.writeUInt16LE(0, 4);
+        eocd.writeUInt16LE(0, 6);
+        eocd.writeUInt16LE(entries.length, 8);
+        eocd.writeUInt16LE(entries.length, 10);
+        eocd.writeUInt32LE(centralBuf.length, 12);
+        eocd.writeUInt32LE(offset, 16);
+        eocd.writeUInt16LE(0, 20);
+
+        fs.writeFileSync(zipPath, Buffer.concat([...localParts, centralBuf, eocd]));
+      };
+
+      const baseEntries = [
+        { name: "[Content_Types].xml", data: Buffer.from("<Types/>") },
+        {
+          name: "extension.vsixmanifest",
+          data: Buffer.from('Id="reqly" Version="0.1.0" Publisher="rainageorge" Value="^1.90.0"'),
+        },
+        {
+          name: "extension/package.json",
+          data: Buffer.from(
+            JSON.stringify({
+              name: "reqly",
+              publisher: "rainageorge",
+              version: "0.1.0",
+              license: "MIT",
+              main: "./dist/extension.js",
+              engines: { vscode: "^1.90.0" },
+            })
+          ),
+        },
+        { name: "extension/readme.md", data: Buffer.from("# Reqly") },
+        { name: "extension/changelog.md", data: Buffer.from("# Changelog") },
+        { name: "extension/docs/INSTALLATION.md", data: Buffer.from("# Install") },
+        { name: "extension/docs/PRIVACY.md", data: Buffer.from("# Privacy") },
+        { name: "extension/docs/SECURITY.md", data: Buffer.from("# Security") },
+        { name: "extension/docs/TROUBLESHOOTING.md", data: Buffer.from("# Troubleshoot") },
+        { name: "extension/media/reqly-icon.png", data: Buffer.from("png") },
+        { name: "extension/media/reqly-activity.svg", data: Buffer.from("<svg/>") },
+        { name: "extension/dist/extension.js", data: Buffer.from("exports.activate=()=>{}") },
+        { name: "extension/dist/ts-compiler.cjs", data: Buffer.from("module.exports={}") },
+        { name: "extension/dist/webview.js", data: Buffer.from("(()=>{})()") },
+        { name: "extension/dist/styles.css", data: Buffer.from("body{}") },
+      ];
+
+      const validLicense = {
+        name: "extension/LICENSE.txt",
+        data: Buffer.from(
+          "MIT License Copyright (c) 2026 Raina George LICENSING SCOPE STATEMENT lib/openapi/index.ts lib/openapi/normalizer.ts lib/openapi/parser.ts lib/openapi/resolver.ts lib/openapi/validator.ts lib/openapi/types.ts"
+        ),
+      };
+      const validNotices = {
+        name: "extension/THIRD_PARTY_NOTICES.txt",
+        data: Buffer.from(
+          "react react-dom scheduler yaml typescript Copyright (c) Meta Platforms, Inc. and affiliates. Copyright Eemeli Aro Apache License TypeScript ThirdPartyNotices"
+        ),
+      };
+
+      const noLicenseZip = path.join(tmpDir, "no-license.vsix");
+      writeStoredZip(noLicenseZip, [...baseEntries, validNotices]);
+      assert.throws(
+        () => valMod.validateVsixArchive(noLicenseZip),
+        /Missing required archive entry.*license/i
+      );
+
+      const noNoticeZip = path.join(tmpDir, "no-notice.vsix");
+      writeStoredZip(noNoticeZip, [...baseEntries, validLicense]);
+      assert.throws(
+        () => valMod.validateVsixArchive(noNoticeZip),
+        /Missing required archive entry.*third_party_notices/i
+      );
+
+      const forbiddenZip = path.join(tmpDir, "forbidden.vsix");
+      writeStoredZip(forbiddenZip, [
+        ...baseEntries,
+        validLicense,
+        validNotices,
+        { name: "extension/.env", data: Buffer.from("SECRET=1") },
+      ]);
+      assert.throws(
+        () => valMod.validateVsixArchive(forbiddenZip),
+        /Forbidden archive entry detected: extension\/\.env/i
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 5. Previously reviewed VSIX artifacts must retain exact expected SHA-256 checksums
+    const shaOf = (rel: string) =>
+      crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(path.join(extensionRoot, rel)))
+        .digest("hex");
+
+    assert.equal(
+      shaOf(path.join("artifacts", "reqly-0.1.0.vsix")),
+      "4eb099124bc5fa2b2434568fc9abd514e82b3e249778aab6b3b33375bcd98c18"
+    );
+    assert.equal(
+      shaOf(path.join("artifacts", "reqly-0.1.0-theme-refinement.vsix")),
+      "47f34a0b73bdfd9e2866312ebb4e23cb3a20e9efd8c28d59f036fc35061d9dac"
+    );
+    assert.equal(
+      shaOf(path.join("artifacts", "release-candidate", "reqly-0.1.0.vsix")),
+      "a617f9bda3a484e0500e23bf7960c752d5f716a27ab68b670671dcdd89ef2cb1"
     );
   });
 });

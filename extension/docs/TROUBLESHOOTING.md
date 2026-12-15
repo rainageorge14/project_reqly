@@ -1,6 +1,6 @@
 # Troubleshooting Guide
 
-Solutions below match the actual checks and safeguards implemented in **Reqly — API Testing & Security (`v0.1.0`)**.
+Solutions below match the actual checks and safeguards implemented in **Reqly — API Testing & Security (`rainageorge.reqly`, `v0.1.0`)**.
 
 > Never attempt to bypass security errors by disabling Workspace Trust protections, TLS verification, or loopback checks.
 
@@ -128,9 +128,19 @@ Solutions below match the actual checks and safeguards implemented in **Reqly �
 
 ---
 
+## 15. Reconfiguring After `reqly-dev.reqly` -> `rainageorge.reqly`
+
+- **Symptom:** Previously stored target credentials or Gemini API keys no longer appear after installing `rainageorge.reqly`.
+- **Cause:** Publishing under `rainageorge` replaces the temporary local verification ID `reqly-dev.reqly` with a distinct extension ID (`rainageorge.reqly`). VS Code does not migrate secrets or workspace metadata across publisher IDs automatically.
+- **Resolution:** Uninstall or disable `reqly-dev.reqly` inside your testing profile and re-enter credentials via **Request Builder > Auth > Configure Credential...** and **AI Analysis > Provider Setup > Configure API Key**.
+
+---
+
 ## Related Documentation
 
 - [README](../README.md)
+- **MIT License:** `LICENSE` (`LICENSE.txt` inside packaged `.vsix`)
+- [Third-Party Notices](../THIRD_PARTY_NOTICES.txt)
 - [Installation Guide](INSTALLATION.md)
 - [Privacy Documentation](PRIVACY.md)
 - [Security Architecture](SECURITY.md)

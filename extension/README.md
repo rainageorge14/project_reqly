@@ -2,9 +2,9 @@
 
 ![Reqly Logo](media/reqly-icon.png)
 
-Reqly is a local-first API discovery, automated testing, deterministic security scanning, and optional consent-gated Gemini failure analysis extension for VS Code (`v0.1.0` release candidate).
+Reqly is a local-first API discovery, automated testing, deterministic security scanning, and optional consent-gated Gemini failure analysis extension for VS Code-compatible IDEs (`v0.1.0` release candidate, extension ID `rainageorge.reqly`).
 
-> **Release Status (`v0.1.0`):** Initial release candidate prepared for local VSIX verification (`"publisher": "reqly-dev"`). Public VS Code Marketplace publication, VSIX binary distribution, software licensing, and Google Antigravity runtime verification are still pending.
+> **Release Status (`v0.1.0`):** Release candidate (`rainageorge.reqly`) prepared under the MIT license for **GitHub Releases first**, with Visual Studio Marketplace and Open VSX publishing planned afterward. Pre-licensing runtime checks passed manually on desktop VS Code (`1.150.0`) and Google Antigravity using the shared VSIX architecture; final manual installation verification of the rebranded licensed candidate VSIX (`extension/artifacts/release-candidate/reqly-0.1.0.vsix`) is the remaining pre-release gate.
 
 ---
 
@@ -21,13 +21,14 @@ Reqly is a local-first API discovery, automated testing, deterministic security 
 - **Deterministic Automated Testing:** Generates up to `500` deterministic test cases (`12` test categories covering contract baselines, missing/invalid parameters, body validation, boundaries, and missing/invalid auth) and validates responses with bounded JSON Schema subset checks. Mutating methods (`POST`, `PUT`, `PATCH`, `DELETE`) are skipped by default unless explicitly opted in and confirmed natively per request.
 - **Local Security Analysis & Explainable Scoring:** Plans up to `100` non-destructive checks across **Authentication**, **Input Validation**, **Error Disclosure**, **Headers & CORS**, and **TLS / Transport**, computing an explainable heuristic score only when coverage reaches `>= 70%` with at least `5` conclusive checks.
 - **Optional Gemini BYOK Failure Analysis:** When you choose to configure a personal Google Gemini API key in `SecretStorage` and verify a model, Reqly can analyze a failed test, security finding, or manual error response. Nothing is sent until you inspect the sanitized `<= 16 KiB` diagnostic prompt preview and confirm via a native VS Code modal dialog.
+- **Single-VSIX Cross-IDE Compatibility:** Uses standard VS Code Extension APIs without dual codebases; manual runtime testing confirmed compatibility across desktop VS Code (`1.150.0`, `engines.vscode: ^1.90.0`) and Google Antigravity IDE (including light, dark, and high-contrast theme refinement).
 - **Theme-Native Accessibility:** Built with VS Code CSS theme tokens supporting Dark, Light, and High Contrast themes alongside semantic ARIA roles and keyboard navigation.
 
 ### Deferred / Not Included in v0.1.0
 
 - **Dual-Identity Authorization Probing:** Cross-user/BOLA checks are intentionally deferred and reported as untested rather than guessed.
 - **Arbitrary Remote API Execution:** Outbound requests to non-loopback targets are blocked by policy.
-- **Public Marketplace & Automated Cloud Sync:** No telemetry or automatic synchronization with the separate Reqly web application exists.
+- **Public Marketplace & Cloud Sync:** Visual Studio Marketplace and Open VSX listings are not yet published (GitHub Releases is the planned initial distribution channel), and no telemetry or cloud sync with the separate Reqly web application exists.
 
 ---
 
@@ -44,17 +45,20 @@ Reqly is a local-first API discovery, automated testing, deterministic security 
 
 ## Installation
 
-> **Pending Distribution:** Pre-built `.vsix` installers are not yet published on the Visual Studio Marketplace or GitHub Releases.
+> **Distribution Plan:** Version `0.1.0` (`rainageorge.reqly`) is prepared for **GitHub Releases first**, followed later by Visual Studio Marketplace and Open VSX. No public release has been published yet.
 
-### Planned VSIX Installation (Once Packaged)
+### Local VSIX Installation (VS Code & Compatible IDEs)
 
-1. Obtain a built VSIX archive (for example, `reqly-0.1.0.vsix`).
-2. In VS Code, open the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`), open the `...` menu, and select **Extensions: Install from VSIX...**, or run from a terminal using a placeholder filename:
+1. Build or obtain the release-candidate archive (`extension/artifacts/release-candidate/reqly-0.1.0.vsix`).
+2. Note on prior local verification builds: `rainageorge.reqly` is a separate extension identity from the earlier local-testing ID `reqly-dev.reqly`. Existing credentials or state stored under `reqly-dev.reqly` are not migrated automatically; uninstall or disable `reqly-dev.reqly` inside your testing profile and reconfigure workspace secrets as needed.
+3. In VS Code (or Antigravity IDE), open the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`), open the `...` menu, and select **Extensions: Install from VSIX...**, or run from PowerShell:
 
    ```powershell
-   # Example CLI command once a local .vsix archive has been built
-   code --install-extension .\reqly-0.1.0.vsix
+   # Desktop VS Code
+   code --install-extension ".\extension\artifacts\release-candidate\reqly-0.1.0.vsix"
    ```
+
+> **Note:** Target-ID uninstall uses `rainageorge.reqly`. See [Installation Guide](docs/INSTALLATION.md) for isolated `--profile` commands for both VS Code and Antigravity.
 
 ### Local Source / Development Setup
 
@@ -92,8 +96,9 @@ See [Installation Guide](docs/INSTALLATION.md) for full PowerShell instructions 
 - Untrusted workspaces enter `Restricted Mode` (`untrustedWorkspaces: "limited"`).
 - Local security findings and scores are deterministic heuristic checks, **not** comprehensive penetration testing or CVSS security certification.
 - AI failure explanations may contain inaccuracies and should be treated strictly as advisory triage.
-- Compatibility with Google Antigravity has not yet been runtime-verified.
-- Public Marketplace publishing and an approved software license are still pending (`publisher: "reqly-dev"`).
+- Pre-licensing runtime verification covered desktop VS Code (`1.150.0`) and Google Antigravity; this does not imply official vendor endorsement or universal compatibility across every IDE fork, and final manual installation verification of the `rainageorge.reqly` licensed VSIX remains required before public release.
+- Installing `rainageorge.reqly` alongside or after an earlier `reqly-dev.reqly` test build does not automatically migrate `SecretStorage` or `workspaceState` entries.
+- GitHub Releases is the initial planned distribution channel; public Visual Studio Marketplace and Open VSX listings are not yet published (`rainageorge` marketplace publisher registration/listing pending public distribution).
 
 ---
 
@@ -121,7 +126,13 @@ npm run watch
 npm run package
 ```
 
-> **Note:** `npm run package` produces production-ready bundles under `dist/` with source maps stripped; it does **not** invoke `@vscode/vsce` to archive a `.vsix` package. To launch the Extension Development Host during development, open `extension/` in VS Code and press **F5** (`Run Reqly Extension` in `.vscode/launch.json`).
+> **Note:** `npm run package` produces production-ready bundles under `dist/` with source maps stripped; use `npm run vsix:pack -- --out artifacts/release-candidate/reqly-0.1.0.vsix` and `npm run vsix:validate -- artifacts/release-candidate/reqly-0.1.0.vsix` to package and verify a `.vsix` archive without overwriting prior artifacts. To launch the Extension Development Host during development, open `extension/` in VS Code and press **F5** (`Run Reqly Extension` in `.vscode/launch.json`).
+
+---
+
+## License
+
+This extension (`extension/`) and the six explicitly authorized shared OpenAPI files (`lib/openapi/index.ts`, `lib/openapi/normalizer.ts`, `lib/openapi/parser.ts`, `lib/openapi/resolver.ts`, `lib/openapi/validator.ts`, and `lib/openapi/types.ts`) are licensed under the [MIT License](LICENSE). The rest of the repository outside that scope is not covered by this MIT grant. Bundled third-party runtime components retain their original licenses and copyright notices in [Third-Party Notices](THIRD_PARTY_NOTICES.txt).
 
 ---
 

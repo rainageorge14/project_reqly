@@ -2,8 +2,9 @@
   "name": "reqly",
   "displayName": "Reqly — API Testing & Security",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Local-first API discovery, automated testing, deterministic security scanning, and optional consent-gated Gemini failure analysis inside your IDE.",
-  "publisher": "reqly-dev",
+  "publisher": "rainageorge",
   "repository": {
     "type": "git",
     "url": "https://github.com/rainageorge14/project_reqly.git",

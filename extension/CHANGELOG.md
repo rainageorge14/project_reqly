@@ -4,7 +4,7 @@ All notable changes to the **Reqly — API Testing & Security** VS Code extensio
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses [Semantic Versioning](https://semver.org/).
 
-> **Release Note:** Version `0.1.0` is currently unreleased for public Marketplace distribution and has not yet been packaged into a distributed `.vsix` archive (`publisher: "reqly-dev"`).
+> **Release Note:** Version `0.1.0` (`rainageorge.reqly`) is licensed under the MIT License (scoped to `extension/` and the six incorporated `lib/openapi/*.ts` files) and packaged locally for final manual installation verification before initial public distribution via **GitHub Releases** (Visual Studio Marketplace and Open VSX afterward). No public release has been published yet.
 
 ---
 
@@ -31,13 +31,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Opt-in Gemini provider integration (`generativelanguage.googleapis.com` via `x-goog-api-key`) with global `SecretStorage` key management, explicit model discovery/verification, allowlist-first redactor replacing static endpoint segments and field names with opaque placeholders, `<= 16 KiB` prompt cap, interactive sanitized JSON preview, native confirmation consent binding, strict structured response validator, and bounded in-memory analysis cache (`25` entries / `256 KiB` / `15 min` TTL).
 - **Accessibility, Theme Compatibility & Polish:**
   - VS Code Dark, Light, and High Contrast CSS design tokens (`--reqly-logo-bg`, AA contrast light palette, high-contrast borders), ARIA roles/live regions, history item tooltips, and crisp `512x512` RGBA logo / `currentColor` Activity Bar SVG.
-- **Documentation Suite:**
+- **Documentation, Licensing & Attribution Suite:**
   - Added full release `README.md`, `CHANGELOG.md`, `docs/INSTALLATION.md`, `docs/PRIVACY.md`, `docs/SECURITY.md`, and `docs/TROUBLESHOOTING.md`.
+  - Added `LICENSE` (MIT License `Copyright (c) 2026 Raina George`, explicitly scoped to `extension/` and the six shared `lib/openapi/` files) and `THIRD_PARTY_NOTICES.txt` covering all five bundled runtime dependencies (`react@19.2.8`, `react-dom@19.2.8`, `scheduler@0.27.0`, `yaml@2.9.1`, and `typescript@5.9.3`).
+- **Single-VSIX Cross-IDE Verification & Theme Refinement:**
+  - Verified pre-licensing local VSIX packaging, standalone archive validation (`validate-vsix.mjs`), desktop VS Code (`1.150.0`) execution, and Google Antigravity IDE compatibility using a single `.vsix` artifact.
+  - Refined Light, Dark, and High Contrast theme contrast (`phase5g1-theme.test.ts` and WCAG AA semantic palettes) and preserved artifact overwrite protection in `scripts/package-vsix.mjs`.
 
 ### Changed
 
 - **Lazy TypeScript Compiler Loading & Production Build Hygiene:**
-  - Extracted TypeScript compiler dependency into a deferred `dist/ts-compiler.cjs` chunk (`ts-compiler.ts` / `nextjs-discovery.ts`), reducing `dist/extension.js` production entry bundle size to `532,148` bytes while loading compiler AST tables only when scanning Next.js routes.
+  - Extracted TypeScript compiler dependency into a deferred `dist/ts-compiler.cjs` chunk (`ts-compiler.ts` / `nextjs-discovery.ts`), reducing `dist/extension.js` production entry bundle size while loading compiler AST tables only when scanning Next.js routes.
   - Added guarded `dist/` directory cleanup on production builds (`cleanDistDirectorySafe`) to strip stale `.map` files and tightened `.vscodeignore` exclusions.
-- **Release Metadata & Workspace Capabilities (`package.json`):**
-  - Updated `displayName` (`Reqly — API Testing & Security`), factual description, Marketplace categories (`["Testing", "AI"]`), keywords, `repository.directory`, `homepage`, `bugs`, and `capabilities` (`untrustedWorkspaces: "limited"`, `virtualWorkspaces: false`).
+- **Release Metadata, Publisher Identity & Licensing (`package.json`):**
+  - Updated `publisher` from the temporary local verification ID `reqly-dev` to `rainageorge` (extension ID `rainageorge.reqly`, preparing for GitHub Releases first), added `"license": "MIT"`, set `displayName` (`Reqly — API Testing & Security`), categories (`["Testing", "AI"]`), keywords, repository metadata, and capabilities (`untrustedWorkspaces: "limited"`, `virtualWorkspaces: false`).
+  - Note: Changing publisher identity creates a separate extension installation; credentials or workspace metadata stored under `reqly-dev.reqly` are not migrated automatically.
