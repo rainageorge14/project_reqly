@@ -25,7 +25,7 @@ const PROGRESS_STAGE_LABELS: Record<string, string> = {
 const CONFIDENCE_PILL_CLASS: Record<string, string> = {
   LOW: "badge-neutral",
   MEDIUM: "badge-warn",
-  HIGH: "badge-neutral",
+  HIGH: "badge-info",
 };
 
 export const AiDashboard: React.FC<AiDashboardProps> = ({ state }) => {

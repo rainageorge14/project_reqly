@@ -45,6 +45,15 @@
   --reqly-logo-bg: var(--vscode-editorWidget-background, #181c22);
   --reqly-logo-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 
+  /* Neutral Badges, Progress & Scrollbars */
+  --reqly-neutral-bg: var(--vscode-badge-background, var(--reqly-bg-subtle));
+  --reqly-neutral-fg: var(--vscode-badge-foreground, var(--reqly-fg));
+  --reqly-neutral-border: var(--reqly-border-subtle);
+  --reqly-accent: var(--vscode-textLink-foreground, #3794ff);
+  --reqly-progress-bg: var(--vscode-progressBar-background, #0e70c0);
+  --reqly-scrollbar: var(--vscode-scrollbarSlider-background, rgba(121, 121, 121, 0.4));
+  --reqly-scrollbar-hover: var(--vscode-scrollbarSlider-hoverBackground, rgba(100, 100, 100, 0.65));
+
   /* Status Palette (Dark theme calibrated defaults) */
   --reqly-ok-fg: var(--vscode-charts-green, #4ec982);
   --reqly-ok-bg: rgba(34, 197, 94, 0.14);
@@ -91,44 +100,94 @@
   --reqly-text-base: 13px;
 }
 
-/* Light theme calibration for stronger text legibility (AA contrast targets) */
+body.vscode-dark,
+body.vscode-high-contrast {
+  color-scheme: dark;
+}
+
+/* Light theme refinement — crisp neutral hierarchy, accessible blue accents, AA contrast */
 body.vscode-light,
 body.vscode-high-contrast-light {
-  --reqly-logo-bg: #181c24;
-  --reqly-logo-border: var(--vscode-contrastBorder, rgba(15, 23, 42, 0.28));
+  color-scheme: light;
 
-  --reqly-bg-card: var(--vscode-editorWidget-background, #f8f9fa);
-  --reqly-bg-subtle: rgba(15, 23, 42, 0.04);
-  --reqly-bg-code: var(--vscode-textCodeBlock-background, rgba(15, 23, 42, 0.05));
+  /* Core Surfaces */
+  --reqly-bg-editor: var(--vscode-editor-background, #ffffff);
+  --reqly-bg-sidebar: var(--vscode-sideBar-background, #f6f8fa);
+  --reqly-bg-card: var(--vscode-editor-background, #ffffff);
+  --reqly-bg-header: var(--vscode-sideBarSectionHeader-background, #f1f5f9);
+  --reqly-bg-subtle: #f8fafc;
+  --reqly-bg-code: #f6f8fa;
+  --reqly-bg-hover: var(--vscode-list-hoverBackground, #eef2f6);
+  --reqly-bg-active: var(--vscode-list-activeSelectionBackground, #ddf4ff);
+  --reqly-fg-active: var(--vscode-list-activeSelectionForeground, #0550ae);
 
-  --reqly-ok-fg: #146c38;
-  --reqly-ok-bg: rgba(22, 163, 74, 0.11);
-  --reqly-ok-border: rgba(22, 163, 74, 0.34);
+  /* Typography & Borders */
+  --reqly-fg: var(--vscode-foreground, #1f2328);
+  --reqly-fg-muted: var(--vscode-descriptionForeground, #57606a);
+  --reqly-link: var(--vscode-textLink-foreground, #0969da);
+  --reqly-border: var(--vscode-panel-border, #d0d7de);
+  --reqly-border-subtle: #e2e8f0;
+  --reqly-focus: var(--vscode-focusBorder, #0969da);
+  --reqly-invalid-border: var(--vscode-inputValidation-errorBorder, #cf222e);
 
-  --reqly-warn-fg: #92400e;
-  --reqly-warn-bg: rgba(217, 119, 6, 0.11);
-  --reqly-warn-border: rgba(217, 119, 6, 0.36);
+  /* Controls */
+  --reqly-input-bg: var(--vscode-input-background, #ffffff);
+  --reqly-input-fg: var(--vscode-input-foreground, #1f2328);
+  --reqly-input-border: var(--vscode-input-border, #cbd5e1);
+  --reqly-input-placeholder: var(--vscode-input-placeholderForeground, #656d76);
+  --reqly-dropdown-bg: var(--vscode-dropdown-background, #ffffff);
+  --reqly-dropdown-fg: var(--vscode-dropdown-foreground, #1f2328);
+  --reqly-dropdown-border: var(--vscode-dropdown-border, #cbd5e1);
+  --reqly-btn-bg: var(--vscode-button-background, #0969da);
+  --reqly-btn-fg: var(--vscode-button-foreground, #ffffff);
+  --reqly-btn-hover: var(--vscode-button-hoverBackground, #0550ae);
+  --reqly-btn2-bg: #f1f5f9;
+  --reqly-btn2-fg: #1f2328;
+  --reqly-btn2-hover: #e2e8f0;
 
-  --reqly-err-fg: var(--vscode-errorForeground, #b91c1c);
-  --reqly-err-bg: rgba(220, 38, 38, 0.1);
-  --reqly-err-border: rgba(220, 38, 38, 0.34);
+  /* Neutral Badges, Progress & Scrollbars */
+  --reqly-neutral-bg: #f1f5f9;
+  --reqly-neutral-fg: #334155;
+  --reqly-neutral-border: #cbd5e1;
+  --reqly-accent: #0969da;
+  --reqly-progress-bg: var(--vscode-progressBar-background, #0969da);
+  --reqly-scrollbar: rgba(100, 116, 139, 0.35);
+  --reqly-scrollbar-hover: rgba(100, 116, 139, 0.58);
 
-  --reqly-info-fg: #1d4ed8;
-  --reqly-info-bg: rgba(37, 99, 235, 0.1);
-  --reqly-info-border: rgba(37, 99, 235, 0.32);
+  /* Brand Logo Plate — crisp dark slate framing keeps metallic silver R high-contrast */
+  --reqly-logo-bg: #161b22;
+  --reqly-logo-border: rgba(31, 35, 40, 0.24);
 
-  --reqly-method-get-fg: #1d4ed8;
-  --reqly-method-get-bg: rgba(37, 99, 235, 0.12);
-  --reqly-method-post-fg: #15803d;
-  --reqly-method-post-bg: rgba(22, 163, 74, 0.12);
-  --reqly-method-put-fg: #c2410c;
-  --reqly-method-put-bg: rgba(234, 88, 12, 0.12);
-  --reqly-method-patch-fg: #854d0e;
-  --reqly-method-patch-bg: rgba(202, 138, 4, 0.14);
+  /* Semantic Status Palette (AA >= 4.5:1 verified) */
+  --reqly-ok-fg: #116329;
+  --reqly-ok-bg: #dafbe1;
+  --reqly-ok-border: #82cfa0;
+
+  --reqly-warn-fg: #7d4e00;
+  --reqly-warn-bg: #fff8c5;
+  --reqly-warn-border: #d4a72c;
+
+  --reqly-err-fg: #b91c1c;
+  --reqly-err-bg: #ffebe9;
+  --reqly-err-border: #f5a6a6;
+
+  --reqly-info-fg: #0550ae;
+  --reqly-info-bg: #ddf4ff;
+  --reqly-info-border: #7cc4fa;
+
+  /* HTTP Method Palette (AA >= 5.6:1 verified) */
+  --reqly-method-get-fg: #0550ae;
+  --reqly-method-get-bg: #ddf4ff;
+  --reqly-method-post-fg: #116329;
+  --reqly-method-post-bg: #dafbe1;
+  --reqly-method-put-fg: #9a3412;
+  --reqly-method-put-bg: #ffedd5;
+  --reqly-method-patch-fg: #7d4e00;
+  --reqly-method-patch-bg: #fff8c5;
   --reqly-method-delete-fg: #b91c1c;
-  --reqly-method-delete-bg: rgba(220, 38, 38, 0.12);
-  --reqly-method-other-fg: #6d28d9;
-  --reqly-method-other-bg: rgba(124, 58, 237, 0.12);
+  --reqly-method-delete-bg: #ffebe9;
+  --reqly-method-other-fg: #6b21a8;
+  --reqly-method-other-bg: #f3e8ff;
 }
 
 /* High Contrast explicit boundaries */
@@ -137,18 +196,29 @@ body.vscode-high-contrast-light {
   --reqly-border: var(--vscode-contrastBorder, currentColor);
   --reqly-border-subtle: var(--vscode-contrastBorder, currentColor);
   --reqly-logo-border: var(--vscode-contrastBorder, currentColor);
+  --reqly-neutral-border: var(--vscode-contrastBorder, currentColor);
+  --reqly-input-border: var(--vscode-contrastBorder, currentColor);
+  --reqly-dropdown-border: var(--vscode-contrastBorder, currentColor);
 }
 
 body.vscode-high-contrast .reqly-pill,
 body.vscode-high-contrast .status-pill,
 body.vscode-high-contrast .status-pill-sm,
+body.vscode-high-contrast .method-badge,
+body.vscode-high-contrast .source-tag,
+body.vscode-high-contrast .filter-pill,
 body.vscode-high-contrast .btn-primary,
 body.vscode-high-contrast .btn-secondary,
+body.vscode-high-contrast .coverage-bar-track,
 body.vscode-high-contrast-light .reqly-pill,
 body.vscode-high-contrast-light .status-pill,
 body.vscode-high-contrast-light .status-pill-sm,
+body.vscode-high-contrast-light .method-badge,
+body.vscode-high-contrast-light .source-tag,
+body.vscode-high-contrast-light .filter-pill,
 body.vscode-high-contrast-light .btn-primary,
-body.vscode-high-contrast-light .btn-secondary {
+body.vscode-high-contrast-light .btn-secondary,
+body.vscode-high-contrast-light .coverage-bar-track {
   border-color: var(--vscode-contrastBorder, currentColor);
 }
 
@@ -172,6 +242,28 @@ body {
   font-size: var(--vscode-font-size, var(--reqly-text-base));
   line-height: 1.45;
   overflow-x: hidden;
+  scrollbar-color: var(--reqly-scrollbar) transparent;
+  scrollbar-width: thin;
+}
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--reqly-scrollbar);
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--reqly-scrollbar-hover);
 }
 
 .mono {
@@ -287,13 +379,15 @@ body {
 }
 
 input[type="checkbox"].reqly-checkbox,
+input[type="radio"].reqly-radio,
 .checkbox-inline input[type="checkbox"],
+.checkbox-inline input[type="radio"],
 .kv-row input[type="checkbox"] {
   width: 15px;
   height: 15px;
   margin: 0;
   flex-shrink: 0;
-  accent-color: var(--vscode-checkbox-selectBackground, var(--reqly-btn-bg));
+  accent-color: var(--vscode-checkbox-selectBackground, var(--reqly-accent));
   cursor: pointer;
 }
 
@@ -442,9 +536,9 @@ button:focus-visible {
 }
 
 .badge-neutral {
-  background-color: var(--vscode-badge-background, var(--reqly-bg-subtle));
-  color: var(--vscode-badge-foreground, var(--reqly-fg));
-  border-color: var(--reqly-border-subtle);
+  background-color: var(--reqly-neutral-bg);
+  color: var(--reqly-neutral-fg);
+  border-color: var(--reqly-neutral-border);
 }
 
 .badge-info {
@@ -870,6 +964,21 @@ button:focus-visible {
   background-color: var(--reqly-bg-active);
   color: var(--reqly-fg-active);
   border-color: var(--reqly-focus);
+}
+
+.endpoint-row-selected .endpoint-path,
+.endpoint-row-selected .endpoint-file,
+.endpoint-row-selected .source-multi {
+  color: var(--reqly-fg-active);
+}
+
+.endpoint-row-selected .endpoint-file,
+.endpoint-row-selected .source-multi {
+  opacity: 0.9;
+}
+
+.endpoint-row-selected .source-tag {
+  border: 1px solid var(--reqly-border);
 }
 
 .endpoint-row-top {
@@ -1640,7 +1749,7 @@ button:focus-visible {
   padding: 8px 10px;
   border: 1px solid var(--reqly-border);
   border-radius: var(--reqly-radius-md);
-  background-color: var(--reqly-bg-editor);
+  background-color: var(--reqly-bg-subtle);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1650,21 +1759,30 @@ button:focus-visible {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
   font-size: 11.5px;
   font-weight: 600;
+}
+
+.coverage-name {
+  text-transform: capitalize;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .coverage-bar-track {
   height: 5px;
   width: 100%;
-  background-color: var(--reqly-border);
+  background-color: var(--reqly-border-subtle);
+  border: 1px solid transparent;
   border-radius: var(--reqly-radius-sm);
   overflow: hidden;
 }
 
 .coverage-bar-fill {
   height: 100%;
-  background-color: var(--vscode-progressBar-background, #0e70c0);
+  background-color: var(--reqly-progress-bg);
 }
 
 .finding-text {
