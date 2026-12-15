@@ -761,5 +761,218 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
       shaOf(path.join("artifacts", "release-candidate", "reqly-0.1.0.vsix")),
       "a617f9bda3a484e0500e23bf7960c752d5f716a27ab68b670671dcdd89ef2cb1"
     );
+    assert.equal(
+      shaOf(path.join("artifacts", "final-review", "reqly-0.1.0.vsix")),
+      "d34751e50b6ff2b5afae8357d9719ad3b37fb0a02800295f07d4b7ef3f0ddfec"
+    );
+  });
+
+  it("validates immutable GitHub README URLs, forwards VSCE flags securely, and preserves offline README links", async () => {
+    const packUrl = pathToFileURL(
+      path.join(extensionRoot, "scripts", "package-vsix.mjs")
+    ).href;
+    const validatorUrl = pathToFileURL(
+      path.join(extensionRoot, "scripts", "validate-vsix.mjs")
+    ).href;
+
+    const packMod = (await import(packUrl)) as {
+      parsePackCliArgs: (argv: string[]) => {
+        outArg: string;
+        overwrite: boolean;
+        baseContentUrl?: string;
+        baseImagesUrl?: string;
+      };
+      validateImmutableVsceUrlPair: (
+        content?: string,
+        images?: string
+      ) => { baseContentUrl: string; baseImagesUrl: string; commitSha: string } | null;
+      packageExtensionVsix: (options: Record<string, unknown>) => string;
+    };
+    const valMod = (await import(validatorUrl)) as {
+      readAndVerifyVsixArchive: (vsixPath: string) => Array<{ name: string; data: Buffer }>;
+    };
+
+    const shaA = "49364597ba2ffedafcd6a6d877d279af32488882";
+    const shaB = "c23ffc7feb689532b14d52010e52dfbb56e9a595";
+    const validContent = `https://github.com/rainageorge14/project_reqly/blob/${shaA}/extension`;
+    const validImages = `https://raw.githubusercontent.com/rainageorge14/project_reqly/${shaA}/extension`;
+
+    // 1. Omitted URL flags preserve legacy CLI behavior
+    const omitted = packMod.parsePackCliArgs([
+      "--out",
+      "artifacts/docs-link-hotfix/reqly-0.1.0.vsix",
+    ]);
+    assert.equal(omitted.baseContentUrl, undefined);
+    assert.equal(omitted.baseImagesUrl, undefined);
+
+    // 2. Valid separate-value and equals-sign syntax
+    const separate = packMod.parsePackCliArgs([
+      "--out",
+      "artifacts/docs-link-hotfix/reqly-0.1.0.vsix",
+      "--baseContentUrl",
+      validContent,
+      "--baseImagesUrl",
+      validImages,
+    ]);
+    assert.equal(separate.baseContentUrl, validContent);
+    assert.equal(separate.baseImagesUrl, validImages);
+
+    const equalsForm = packMod.parsePackCliArgs([
+      "--out=artifacts/docs-link-hotfix/reqly-0.1.0.vsix",
+      `--baseContentUrl=${validContent}`,
+      `--baseImagesUrl=${validImages}`,
+    ]);
+    assert.equal(equalsForm.baseContentUrl, validContent);
+    assert.equal(equalsForm.baseImagesUrl, validImages);
+
+    // 3. Reject all invalid URL / flag combinations
+    const invalidCliCases: string[][] = [
+      ["--baseContentUrl", validContent], // single option only
+      ["--baseImagesUrl", validImages], // single option only
+      ["--baseContentUrl"], // missing value
+      ["--baseContentUrl="], // empty equals value
+      ["--baseContentUrl", "--baseImagesUrl", validImages], // flag-as-value
+      ["--baseContentUrl", validContent, "--baseContentUrl", validContent, "--baseImagesUrl", validImages], // duplicate
+      ["--baseContentUrl", validContent, "--baseImagesUrl", validImages, "--baseImagesUrl", validImages], // duplicate
+    ];
+    for (const args of invalidCliCases) {
+      assert.throws(() => packMod.parsePackCliArgs(args), /must be supplied together|Missing value|Duplicate packaging option/i);
+    }
+
+    const invalidPairCases: Array<[string, string]> = [
+      [`http://github.com/rainageorge14/project_reqly/blob/${shaA}/extension`, validImages], // non-HTTPS
+      [`https://evilgithub.com/rainageorge14/project_reqly/blob/${shaA}/extension`, validImages], // lookalike host
+      [validContent, `https://raw.githubusercontent.com.evil.test/rainageorge14/project_reqly/${shaA}/extension`], // lookalike subdomain
+      [`https://github.com/otheruser/project_reqly/blob/${shaA}/extension`, validImages], // wrong owner
+      [`https://github.com/rainageorge14/other_repo/blob/${shaA}/extension`, validImages], // wrong repo
+      [`https://github.com/rainageorge14/project_reqly/tree/${shaA}/extension`, validImages], // wrong blob/tree path
+      [`https://github.com/rainageorge14/project_reqly/blob/${shaA}`, validImages], // missing /extension
+      [`https://github.com/rainageorge14/project_reqly/blob/${shaA}/extension/`, validImages], // trailing slash
+      ["https://github.com/rainageorge14/project_reqly/blob/HEAD/extension", validImages], // HEAD disallowed
+      ["https://github.com/rainageorge14/project_reqly/blob/main/extension", validImages], // mutable branch disallowed
+      ["https://github.com/rainageorge14/project_reqly/blob/4936459/extension", validImages], // short SHA disallowed
+      [validContent, `https://raw.githubusercontent.com/rainageorge14/project_reqly/${shaB}/extension`], // mismatched SHA
+      [`https://user:pass@github.com/rainageorge14/project_reqly/blob/${shaA}/extension`, validImages], // userinfo
+      [`https://github.com:443/rainageorge14/project_reqly/blob/${shaA}/extension`, validImages], // explicit port 443
+      [`https://github.com:8443/rainageorge14/project_reqly/blob/${shaA}/extension`, validImages], // explicit port 8443
+      [`${validContent}?foo=1`, validImages], // query string
+      [`${validContent}#frag`, validImages], // fragment
+      [` ${validContent}`, validImages], // leading space
+      [`${validContent}\n`, validImages], // control char
+      [validContent.replace("/blob/", "\\blob\\"), validImages], // backslash
+      [`https://github.com/rainageorge14/project_reqly/blob/${shaA}/%65xtension`, validImages], // percent-encoded
+      [`https://github.com/rainageorge14/project_reqly/blob/${shaA}/extension/../extension`, validImages], // dot-segment traversal
+    ];
+    for (const [badContent, badImages] of invalidPairCases) {
+      assert.throws(() => packMod.validateImmutableVsceUrlPair(badContent, badImages));
+    }
+
+    // 4. Forwarding, source-SHA mismatch guard, and real offline VSCE README rewriting
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "reqly-pack-urls-"));
+    try {
+      const fakeExt = path.join(tmpDir, "fake-ext");
+      fs.mkdirSync(path.join(fakeExt, "docs"), { recursive: true });
+      fs.mkdirSync(path.join(fakeExt, "media"), { recursive: true });
+      fs.mkdirSync(path.join(fakeExt, "dist"), { recursive: true });
+
+      const pkg = JSON.parse(
+        fs.readFileSync(path.join(extensionRoot, "package.json"), "utf8")
+      ) as Record<string, unknown>;
+      pkg.scripts = {};
+      fs.writeFileSync(path.join(fakeExt, "package.json"), JSON.stringify(pkg, null, 2));
+      for (const rel of [
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.txt",
+        "README.md",
+        "CHANGELOG.md",
+        path.join("docs", "INSTALLATION.md"),
+        path.join("docs", "PRIVACY.md"),
+        path.join("docs", "SECURITY.md"),
+        path.join("docs", "TROUBLESHOOTING.md"),
+        path.join("media", "reqly-icon.png"),
+        path.join("media", "reqly-activity.svg"),
+      ]) {
+        fs.copyFileSync(path.join(extensionRoot, rel), path.join(fakeExt, rel));
+      }
+      fs.writeFileSync(path.join(fakeExt, "dist", "extension.js"), "exports.activate=()=>{};");
+
+      // Source commit mismatch rejection
+      assert.throws(
+        () =>
+          packMod.packageExtensionVsix({
+            extensionRoot: fakeExt,
+            outPath: "artifacts/test-out/reqly-0.1.0.vsix",
+            baseContentUrl: validContent,
+            baseImagesUrl: validImages,
+            vsceEntrypoint: path.join(extensionRoot, "node_modules", "@vscode", "vsce", "vsce"),
+            resolveSourceCommitSha: () => shaB,
+            spawnRunner: () => ({ status: 0 }),
+          }),
+        /Source commit mismatch/i
+      );
+
+      // Verify exact args forwarded cleanly (shell: false, no --skip-license)
+      let capturedArgs: string[] = [];
+      let capturedOpts: Record<string, unknown> = {};
+      packMod.packageExtensionVsix({
+        extensionRoot: fakeExt,
+        outPath: "artifacts/test-mock/reqly-0.1.0.vsix",
+        baseContentUrl: validContent,
+        baseImagesUrl: validImages,
+        vsceEntrypoint: path.join(extensionRoot, "node_modules", "@vscode", "vsce", "vsce"),
+        resolveSourceCommitSha: () => shaA,
+        spawnRunner: (_cmd: string, args: string[], opts: Record<string, unknown>) => {
+          capturedArgs = args;
+          capturedOpts = opts;
+          return { status: 0 };
+        },
+      });
+      assert.equal(capturedOpts.shell, false);
+      assert.equal(capturedArgs.includes("--skip-license"), false);
+      const ci = capturedArgs.indexOf("--baseContentUrl");
+      const ii = capturedArgs.indexOf("--baseImagesUrl");
+      assert.ok(ci >= 0 && capturedArgs[ci + 1] === validContent);
+      assert.ok(ii >= 0 && capturedArgs[ii + 1] === validImages);
+
+      // Execute real offline VSCE package to verify actual rewritten extension/readme.md links & logo URL
+      const builtVsix = packMod.packageExtensionVsix({
+        extensionRoot: fakeExt,
+        outPath: "artifacts/test-real-rewrite/reqly-0.1.0.vsix",
+        baseContentUrl: validContent,
+        baseImagesUrl: validImages,
+        vsceEntrypoint: path.join(extensionRoot, "node_modules", "@vscode", "vsce", "vsce"),
+        resolveSourceCommitSha: () => shaA,
+      });
+      const builtEntries = valMod.readAndVerifyVsixArchive(builtVsix);
+      const readmeEntry = builtEntries.find((e) => e.name.toLowerCase() === "extension/readme.md");
+      assert.ok(readmeEntry, "Packaged VSIX must contain extension/readme.md");
+      const rewrittenReadme = readmeEntry.data.toString("utf8");
+
+      assert.ok(
+        rewrittenReadme.includes(`![Reqly Logo](${validImages}/media/reqly-icon.png)`),
+        "Logo URL must use raw immutable commit URL with extension/ subpath"
+      );
+      for (const expectedTarget of [
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.txt",
+        "CHANGELOG.md",
+        "docs/INSTALLATION.md",
+        "docs/PRIVACY.md",
+        "docs/SECURITY.md",
+        "docs/TROUBLESHOOTING.md",
+      ]) {
+        assert.ok(
+          rewrittenReadme.includes(`(${validContent}/${expectedTarget})`),
+          `Packaged README missing expected immutable URL for ${expectedTarget}`
+        );
+      }
+      assert.equal(
+        /github\.com\/rainageorge14\/project_reqly\/(?:blob|raw)\/HEAD\//i.test(rewrittenReadme),
+        false,
+        "Packaged README must not contain HEAD-based GitHub links"
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

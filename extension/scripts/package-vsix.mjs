@@ -249,31 +249,228 @@ export function ensureArtifactDestinationDoesNotOverwrite(
   }
 }
 
+export const IMMUTABLE_REPO_OWNER = "rainageorge14";
+export const IMMUTABLE_REPO_NAME = "project_reqly";
+
+const CONTENT_URL_PATH_RX = new RegExp(
+  `^/${IMMUTABLE_REPO_OWNER}/${IMMUTABLE_REPO_NAME}/blob/([0-9a-f]{40})/extension$`
+);
+const IMAGES_URL_PATH_RX = new RegExp(
+  `^/${IMMUTABLE_REPO_OWNER}/${IMMUTABLE_REPO_NAME}/([0-9a-f]{40})/extension$`
+);
+
+function parseSingleImmutableUrl(rawUrl, kind) {
+  const flag = kind === "content" ? "--baseContentUrl" : "--baseImagesUrl";
+  if (typeof rawUrl !== "string" || rawUrl.length === 0) {
+    throw new Error(`Invalid ${flag}: value must be a non-empty string.`);
+  }
+  if (/[\x00-\x20\x7f]/.test(rawUrl)) {
+    throw new Error(`Invalid ${flag}: whitespace and control characters are not allowed.`);
+  }
+  if (rawUrl.includes("\\")) {
+    throw new Error(`Invalid ${flag}: backslashes are not allowed.`);
+  }
+  if (rawUrl.includes("%")) {
+    throw new Error(`Invalid ${flag}: percent-encoded characters are not allowed.`);
+  }
+  if (rawUrl.includes("@") || rawUrl.includes("?") || rawUrl.includes("#")) {
+    throw new Error(`Invalid ${flag}: embedded credentials, queries, and fragments are not allowed.`);
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid ${flag}: malformed URL "${rawUrl}".`);
+  }
+
+  if (parsed.protocol !== "https:") {
+    throw new Error(`Invalid ${flag}: HTTPS is required.`);
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error(`Invalid ${flag}: embedded credentials are not allowed.`);
+  }
+  if (parsed.port !== "") {
+    throw new Error(`Invalid ${flag}: explicit ports are not allowed.`);
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    throw new Error(`Invalid ${flag}: query strings and fragments are not allowed.`);
+  }
+
+  const expectedHost = kind === "content" ? "github.com" : "raw.githubusercontent.com";
+  if (parsed.hostname !== expectedHost) {
+    throw new Error(
+      `Invalid ${flag}: host must be exactly "${expectedHost}", got "${parsed.hostname}".`
+    );
+  }
+
+  const pathRx = kind === "content" ? CONTENT_URL_PATH_RX : IMAGES_URL_PATH_RX;
+  const match = pathRx.exec(parsed.pathname);
+  if (!match) {
+    const template =
+      kind === "content"
+        ? `https://github.com/${IMMUTABLE_REPO_OWNER}/${IMMUTABLE_REPO_NAME}/blob/<40-char-sha>/extension`
+        : `https://raw.githubusercontent.com/${IMMUTABLE_REPO_OWNER}/${IMMUTABLE_REPO_NAME}/<40-char-sha>/extension`;
+    throw new Error(`Invalid ${flag}: URL must match "${template}".`);
+  }
+
+  const commitSha = match[1];
+  const canonical =
+    kind === "content"
+      ? `https://github.com/${IMMUTABLE_REPO_OWNER}/${IMMUTABLE_REPO_NAME}/blob/${commitSha}/extension`
+      : `https://raw.githubusercontent.com/${IMMUTABLE_REPO_OWNER}/${IMMUTABLE_REPO_NAME}/${commitSha}/extension`;
+
+  if (rawUrl !== canonical || parsed.href !== canonical) {
+    throw new Error(`Invalid ${flag}: URL must match exact canonical form "${canonical}".`);
+  }
+
+  return { url: canonical, commitSha };
+}
+
+export function validateImmutableVsceUrlPair(baseContentUrl, baseImagesUrl) {
+  const hasContent = baseContentUrl !== undefined;
+  const hasImages = baseImagesUrl !== undefined;
+  if (!hasContent && !hasImages) {
+    return null;
+  }
+  if (!hasContent || !hasImages) {
+    throw new Error(
+      "Both --baseContentUrl and --baseImagesUrl must be supplied together for immutable README links."
+    );
+  }
+
+  const content = parseSingleImmutableUrl(baseContentUrl, "content");
+  const images = parseSingleImmutableUrl(baseImagesUrl, "images");
+  if (content.commitSha !== images.commitSha) {
+    throw new Error(
+      `Commit SHA mismatch between --baseContentUrl (${content.commitSha}) and --baseImagesUrl (${images.commitSha}).`
+    );
+  }
+
+  return {
+    baseContentUrl: content.url,
+    baseImagesUrl: images.url,
+    commitSha: content.commitSha,
+  };
+}
+
+export function resolveCheckedOutCommitSha(extensionRoot = EXTENSION_ROOT) {
+  const gitRes = spawnSync("git", ["rev-parse", "HEAD"], {
+    cwd: extensionRoot,
+    encoding: "utf8",
+    shell: false,
+  });
+  if (gitRes.error) {
+    throw new Error(`Unable to determine checked-out Git HEAD: ${gitRes.error.message}`);
+  }
+  if ((gitRes.status ?? 1) !== 0) {
+    throw new Error(
+      `Unable to determine checked-out Git HEAD: ${(gitRes.stderr || "").trim() || `exit ${gitRes.status}`}`
+    );
+  }
+  const sha = (gitRes.stdout || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(sha)) {
+    throw new Error(`Unexpected Git HEAD SHA format: "${sha}".`);
+  }
+  return sha;
+}
+
 export function parsePackCliArgs(argv) {
   let outArg = DEFAULT_CANDIDATE_VSIX_RELATIVE;
   let overwrite = false;
+  let baseContentUrl;
+  let baseImagesUrl;
+
+  let seenOut = false;
+  let seenOverwrite = false;
+  let seenContent = false;
+  let seenImages = false;
+
+  const readOptionValue = (flag, nextArg) => {
+    if (nextArg === undefined || nextArg === "" || nextArg.startsWith("-")) {
+      throw new Error(`Missing value after ${flag}.`);
+    }
+    return nextArg;
+  };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--overwrite") {
+      if (seenOverwrite) {
+        throw new Error("Duplicate packaging option: --overwrite.");
+      }
+      seenOverwrite = true;
       overwrite = true;
     } else if (arg === "--out" || arg === "-o") {
-      const next = argv[i + 1];
-      if (!next) {
-        throw new Error(`Missing path value after ${arg}.`);
+      if (seenOut) {
+        throw new Error(`Duplicate packaging option: ${arg}.`);
       }
-      outArg = next;
+      seenOut = true;
+      outArg = readOptionValue(arg, argv[i + 1]);
       i++;
     } else if (arg.startsWith("--out=")) {
-      outArg = arg.slice("--out=".length);
+      if (seenOut) {
+        throw new Error("Duplicate packaging option: --out.");
+      }
+      seenOut = true;
+      const val = arg.slice("--out=".length);
+      if (!val) {
+        throw new Error("Missing value for --out=.");
+      }
+      outArg = val;
+    } else if (arg === "--baseContentUrl") {
+      if (seenContent) {
+        throw new Error("Duplicate packaging option: --baseContentUrl.");
+      }
+      seenContent = true;
+      baseContentUrl = readOptionValue(arg, argv[i + 1]);
+      i++;
+    } else if (arg.startsWith("--baseContentUrl=")) {
+      if (seenContent) {
+        throw new Error("Duplicate packaging option: --baseContentUrl.");
+      }
+      seenContent = true;
+      const val = arg.slice("--baseContentUrl=".length);
+      if (!val) {
+        throw new Error("Missing value for --baseContentUrl=.");
+      }
+      baseContentUrl = val;
+    } else if (arg === "--baseImagesUrl") {
+      if (seenImages) {
+        throw new Error("Duplicate packaging option: --baseImagesUrl.");
+      }
+      seenImages = true;
+      baseImagesUrl = readOptionValue(arg, argv[i + 1]);
+      i++;
+    } else if (arg.startsWith("--baseImagesUrl=")) {
+      if (seenImages) {
+        throw new Error("Duplicate packaging option: --baseImagesUrl.");
+      }
+      seenImages = true;
+      const val = arg.slice("--baseImagesUrl=".length);
+      if (!val) {
+        throw new Error("Missing value for --baseImagesUrl=.");
+      }
+      baseImagesUrl = val;
     } else if (!arg.startsWith("-")) {
+      if (seenOut) {
+        throw new Error(`Unexpected extra output path argument: "${arg}".`);
+      }
+      seenOut = true;
       outArg = arg;
     } else {
       throw new Error(`Unsupported packaging option: ${arg}`);
     }
   }
 
-  return { outArg, overwrite };
+  const validatedUrls = validateImmutableVsceUrlPair(baseContentUrl, baseImagesUrl);
+
+  return {
+    outArg,
+    overwrite,
+    baseContentUrl: validatedUrls?.baseContentUrl,
+    baseImagesUrl: validatedUrls?.baseImagesUrl,
+  };
 }
 
 export function packageExtensionVsix(options = {}) {
@@ -283,11 +480,27 @@ export function packageExtensionVsix(options = {}) {
   const vsceEntrypoint =
     options.vsceEntrypoint ??
     path.join(extensionRoot, "node_modules", "@vscode", "vsce", "vsce");
+  const spawnRunner = options.spawnRunner ?? spawnSync;
+  const sourceShaResolver =
+    options.resolveSourceCommitSha ?? resolveCheckedOutCommitSha;
 
   if (!fs.existsSync(vsceEntrypoint)) {
     throw new Error(
       `Missing local @vscode/vsce CLI at ${vsceEntrypoint}. Run "npm ci" first.`
     );
+  }
+
+  const validatedUrls = validateImmutableVsceUrlPair(
+    options.baseContentUrl,
+    options.baseImagesUrl
+  );
+  if (validatedUrls) {
+    const checkedOutSha = sourceShaResolver(extensionRoot);
+    if (checkedOutSha !== validatedUrls.commitSha) {
+      throw new Error(
+        `Source commit mismatch: URL commit SHA (${validatedUrls.commitSha}) does not match checked-out source HEAD (${checkedOutSha}).`
+      );
+    }
   }
 
   assertPackagingLegalPrerequisites(extensionRoot);
@@ -298,12 +511,18 @@ export function packageExtensionVsix(options = {}) {
 
   // License and notices must be packaged natively without --skip-license.
   // Bundled runtime dependencies are inlined by esbuild (--no-dependencies verified).
-  const args = [vsceEntrypoint, "package", "--no-dependencies", "--out", outVsix];
+  const args = [vsceEntrypoint, "package", "--no-dependencies"];
+  if (validatedUrls) {
+    args.push("--baseContentUrl", validatedUrls.baseContentUrl);
+    args.push("--baseImagesUrl", validatedUrls.baseImagesUrl);
+  }
+  args.push("--out", outVsix);
 
-  const result = spawnSync(process.execPath, args, {
+  const result = spawnRunner(process.execPath, args, {
     cwd: extensionRoot,
     stdio: "inherit",
     env: process.env,
+    shell: false,
   });
 
   if (result.error) {
@@ -325,6 +544,8 @@ if (
     packageExtensionVsix({
       outPath: parsed.outArg,
       overwrite: parsed.overwrite,
+      baseContentUrl: parsed.baseContentUrl,
+      baseImagesUrl: parsed.baseImagesUrl,
     });
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
