@@ -4,7 +4,7 @@ All notable changes to the **Reqly Studio — API Testing & Security** VS Code e
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses [Semantic Versioning](https://semver.org/).
 
-> **Release Note:** Version `0.1.1` (`rainageorge.reqly-studio`) updates the extension identity for Visual Studio Marketplace submission while preserving all `v0.1.0` capabilities, MIT licensing scope, and security controls. Version `0.1.0` (`rainageorge.reqly`) remains published at tag [`extension-v0.1.0`](https://github.com/rainageorge14/project_reqly/releases/tag/extension-v0.1.0). Marketplace and Open VSX uploads for `v0.1.1` are pending final review.
+> **Release Note:** Version `0.1.1` (`rainageorge.reqly-studio`) updates the extension identity for Visual Studio Marketplace, Open VSX, and GitHub Releases distribution while preserving all `v0.1.0` capabilities, MIT licensing scope, and security controls. Version `0.1.0` (`rainageorge.reqly`) remains published at tag [`extension-v0.1.0`](https://github.com/rainageorge14/project_reqly/releases/tag/extension-v0.1.0). Registry and release asset availability for `v0.1.1` applies once public distribution finishes.
 
 ---
 
@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   - Updated package `name` from `reqly` to `reqly-studio` (`extension` ID `rainageorge.reqly-studio`), `displayName` to `Reqly Studio — API Testing & Security`, `version` to `0.1.1`, and user-facing headings/labels in Sidebar, Dashboard, Webview panel, and Output channel (`Reqly Studio`).
   - Resolves Visual Studio Marketplace extension name collision with existing third-party identifier `'reqly'` while preserving `publisher: "rainageorge"`, `license: "MIT"` scope, author metadata (`Raina George`), and website link (`https://project-reqly-tsdj.vercel.app/`).
   - Preserves all core features, security guarantees, and internal identifiers (`reqly.openDashboard`, `reqly.dashboardView`, storage schemas).
-  - Added transition guidance for existing `rainageorge.reqly` (`v0.1.0`) users: disable original `rainageorge.reqly`, install `rainageorge.reqly-studio`, reload IDE, and reconfigure credentials where required (`SecretStorage`, `workspaceState`, `globalState`, and local storage are isolated by extension ID).
+  - Added migration guidance for existing `rainageorge.reqly` (`v0.1.0`) and `reqly-dev.reqly` users: uninstall the old extension before installing `rainageorge.reqly-studio` (to avoid internal `reqly.openDashboard` and `reqly.dashboardView` identifier collisions), reload the IDE, and retrieve target credentials and Gemini API keys from their original secure sources rather than exporting plaintext secrets (`SecretStorage`, `workspaceState`, `globalState`, and local storage paths are isolated per extension ID).
 
 ---
 

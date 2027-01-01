@@ -11,8 +11,8 @@ Solutions below match the actual checks and safeguards implemented in **Reqly St
 - **Cause:** Extension is not installed/running in the current VS Code window, you are in a virtual workspace (`vscode-vfs://` / `vscode.dev`), or the Activity Bar icon is hidden by user UI layout settings.
 - **Resolution:**
   - Verify a local `file://` folder is open (Reqly sets `capabilities.virtualWorkspaces.supported: false`).
-  - Run **Reqly: Open Dashboard** (`reqly.openDashboard`) from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
-  - If running from source, open `extension/` in VS Code and press **F5** (`Run Reqly Extension`), then check the **Reqly** Output channel (**View > Output > Reqly**) for activation logs.
+  - Run **Reqly Studio: Open Dashboard** (`reqly.openDashboard`) from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
+  - If running from source, open `extension/` in VS Code and press **F5** (`Run Reqly Extension`), then check the **Reqly Studio** Output channel (**View > Output > Reqly Studio**) for activation logs.
 
 ---
 
@@ -93,7 +93,7 @@ Solutions below match the actual checks and safeguards implemented in **Reqly St
 - **Symptom:** **Confirm & Send to Gemini...** stays disabled with `"Model verification required"` or reports model invalid/unsupported.
 - **Resolution:**
   - Click **Discover Models** under **AI Analysis > Provider Setup** to fetch models supporting `generateContent`, choose one from the dropdown (such as `gemini-2.5-flash`), and click **Verify Model**.
-  - Check **Output > Reqly** if network errors (`AI_NETWORK_ERROR` / TLS issues) occur behind a corporate proxy.
+  - Check **Output > Reqly Studio** if network errors (`AI_NETWORK_ERROR` / TLS issues) occur behind a corporate proxy.
 
 ---
 
@@ -130,9 +130,12 @@ Solutions below match the actual checks and safeguards implemented in **Reqly St
 
 ## 15. Transitioning From `rainageorge.reqly` (`v0.1.0`) to `rainageorge.reqly-studio` (`v0.1.1`)
 
-- **Symptom:** Previously stored target credentials or Gemini API keys no longer appear after installing `rainageorge.reqly-studio`, or commands/views conflict when both extensions are active.
-- **Cause:** `rainageorge.reqly-studio` is a separate extension ID (and `rainageorge.reqly` / `reqly-dev.reqly` secrets, `workspaceState`, `globalState`, and storage paths are isolated by VS Code), while both share internal command/view identifiers (`reqly.openDashboard`, `reqly.dashboardView`).
-- **Resolution:** Disable `rainageorge.reqly` (or `reqly-dev.reqly`), install `rainageorge.reqly-studio`, reload the IDE, and re-enter credentials via **Request Builder > Auth > Configure Credential...** and **AI Analysis > Provider Setup > Configure API Key**.
+- **Symptom:** Previously stored target credentials or Gemini API keys no longer appear after installing `rainageorge.reqly-studio`, or commands/views conflict when both extensions are present.
+- **Cause:** `rainageorge.reqly-studio` is a separate extension ID (`SecretStorage`, `workspaceState`, `globalState`, and storage paths are isolated by VS Code/Antigravity per extension identity), while both extensions share internal command (`reqly.openDashboard`), view (`reqly.dashboardView`), and container (`reqly`) identifiers.
+- **Resolution:**
+  1. **Uninstall** the prior extension (`code --uninstall-extension rainageorge.reqly`, and `reqly-dev.reqly` if installed, or via **Extensions > Uninstall**) and reload the IDE before installing `rainageorge.reqly-studio`.
+  2. Retrieve your target API credentials and Gemini BYOK API key from their **original secure sources** (never export plaintext secrets from the old extension, and never store secrets in source code, committed environment files, logs, or screenshots).
+  3. Re-enter them via **Request Builder > Auth > Configure Credential...** and **AI Analysis > Provider Setup > Configure API Key**.
 
 ---
 

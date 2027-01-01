@@ -77,9 +77,11 @@ Reqly constructs an **allowlist-first** diagnostic digest before sending anythin
 - **In-Memory AI Cache:** Clears automatically on extension deactivation or model/key/trust changes, or immediately via **Clear Session Cache** (`clearAiCache`).
 - **Local History Files:** Clear using **Clear History** (Request Builder), **Clear Test History** (Automated Tests), and **Clear Security History** (Security).
 
-> **Identity Transition Note:** Changing extension ID from `rainageorge.reqly` (`v0.1.0`) or the earlier local testing ID (`reqly-dev.reqly`) to `rainageorge.reqly-studio` (`v0.1.1`) creates a separate extension installation. Stored `SecretStorage` keys, `workspaceState`, `globalState`, and local storage directories are isolated by VS Code per extension ID and are never read or migrated across extension IDs automatically; delete old keys under the prior build if needed and reconfigure credentials cleanly under `rainageorge.reqly-studio`.
+> **Identity Transition Note:** Changing extension ID from `rainageorge.reqly` (`v0.1.0`) or the earlier local testing ID (`reqly-dev.reqly`) to `rainageorge.reqly-studio` (`v0.1.1`) creates a separate extension installation. Stored `SecretStorage` keys, `workspaceState`, `globalState`, and local storage directories are isolated per extension identity (`rainageorge.reqly-studio` vs `rainageorge.reqly`) and are never read or migrated automatically.
 >
-> Uninstalling the extension removes code binaries, not necessarily VS Code `SecretStorage` or `workspaceState`/`storageUri` directories; remove sensitive keys using the in-UI controls above prior to uninstalling if full cleanup is desired.
+> Uninstall `rainageorge.reqly` (and any local `reqly-dev.reqly` build) before installing `rainageorge.reqly-studio` to prevent internal command/view identifier collisions. When re-configuring credentials, retrieve target API secrets and Gemini API keys from their **original secure sources** rather than exporting plaintext secrets from the prior extension, and never store secrets in source code, committed environment files, logs, or screenshots.
+>
+> Uninstalling an extension removes code binaries, not necessarily VS Code `SecretStorage` or `workspaceState`/`storageUri` directories; remove sensitive keys using the in-UI controls above prior to uninstalling if full cleanup is desired.
 
 ---
 
