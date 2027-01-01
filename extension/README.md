@@ -2,9 +2,9 @@
 
 ![Reqly Logo](media/reqly-icon.png)
 
-Reqly Studio (part of the Reqly product family) is a local-first API discovery, automated testing, deterministic security scanning, and optional consent-gated Gemini failure analysis extension for VS Code-compatible IDEs (`v0.1.1` Marketplace candidate, extension ID `rainageorge.reqly-studio`).
+Reqly Studio (part of the Reqly product family) is a local-first API discovery, automated testing, deterministic security scanning, and optional consent-gated Gemini failure analysis extension for VS Code-compatible IDEs (`v0.1.1`, extension ID `rainageorge.reqly-studio`).
 
-> **Release Status (`v0.1.1`):** Marketplace release candidate (`rainageorge.reqly-studio`) prepared under the MIT license following the GitHub release of `rainageorge.reqly` `v0.1.0` (`extension-v0.1.0`). The `reqly-studio` package identifier resolves the Visual Studio Marketplace `'reqly'` naming collision while preserving all core functionality and security guarantees. Public Visual Studio Marketplace and Open VSX publishing remain pending final verification and upload.
+> **Release Status (`v0.1.1`):** Prepared under the MIT license (extension-only scope) for public distribution through **Visual Studio Marketplace**, **Open VSX**, and **GitHub Releases**, following the prior GitHub release of `rainageorge.reqly` `v0.1.0` (`extension-v0.1.0`). The `reqly-studio` identifier resolves the Visual Studio Marketplace `'reqly'` naming collision while preserving all core functionality and security guarantees. Listings and release assets become installable once publication to each channel completes.
 
 ---
 
@@ -28,7 +28,7 @@ Reqly Studio (part of the Reqly product family) is a local-first API discovery, 
 
 - **Dual-Identity Authorization Probing:** Cross-user/BOLA checks are intentionally deferred and reported as untested rather than guessed.
 - **Arbitrary Remote API Execution:** Outbound requests to non-loopback targets are blocked by policy.
-- **Public Marketplace & Cloud Sync:** Visual Studio Marketplace and Open VSX publishing of `rainageorge.reqly-studio` has not yet completed (no telemetry or cloud sync with the separate Reqly web application exists).
+- **Cloud Sync & Telemetry:** Reqly Studio does not collect telemetry, require account sign-in, or sync data with the separate Reqly web application.
 
 ---
 
@@ -45,28 +45,45 @@ Reqly Studio (part of the Reqly product family) is a local-first API discovery, 
 
 ## Installation
 
-> **Distribution Plan:** Version `0.1.1` (`rainageorge.reqly-studio`) is prepared for Visual Studio Marketplace submission (and Open VSX afterward) following the `extension-v0.1.0` GitHub release of `rainageorge.reqly`. Marketplace publication is not yet completed.
+> **Distribution Availability:** Following publication of `v0.1.1`, **Reqly Studio** (`rainageorge.reqly-studio`) will be available through **Visual Studio Marketplace**, **Open VSX**, and **GitHub Releases** (as an installable `.vsix` asset). Registry listings and GitHub Release downloads are unavailable until each publication finishes.
 
-### Transitioning From `rainageorge.reqly` (`v0.1.0`)
+### Migrating From `rainageorge.reqly` (`v0.1.0`) or `reqly-dev.reqly`
 
-Because `rainageorge.reqly` and `rainageorge.reqly-studio` share internal contribution IDs (`reqly.openDashboard`, `reqly.dashboardView`), **do not install both simultaneously**:
+`rainageorge.reqly-studio` retains the original internal command (`reqly.openDashboard`), view (`reqly.dashboardView`), and Activity Bar container (`reqly`) identifiers. Running both extension IDs at the same time causes command/view registration collisions, and VS Code / Antigravity isolate `SecretStorage`, `workspaceState`, `globalState`, and local storage per extension ID.
 
-1. Disable the original `rainageorge.reqly` extension (or prior local `reqly-dev.reqly` build).
-2. Install `rainageorge.reqly-studio`.
-3. Reload the IDE window.
-4. Reconfigure target API secrets, Gemini BYOK keys, and workspace settings as needed (`SecretStorage`, `workspaceState`, `globalState`, and storage paths are isolated per extension ID).
+You **must uninstall** any previous Reqly extension build before installing `rainageorge.reqly-studio`:
 
-### Local VSIX Installation (VS Code & Compatible IDEs)
+1. **Uninstall the prior extension first:**
+   - **Via Extensions View:** Search `@installed reqly`, click **Uninstall** on `rainageorge.reqly` (or `reqly-dev.reqly`), and reload the IDE window when prompted.
+   - **Via CLI:**
+     ```powershell
+     code --uninstall-extension rainageorge.reqly
+     # If an earlier local testing build was installed:
+     code --uninstall-extension reqly-dev.reqly
+     ```
+2. **Install `rainageorge.reqly-studio`** using Visual Studio Marketplace, Open VSX, or a verified GitHub Releases `.vsix` file (see below).
+3. **Reload the IDE window** and open **Reqly Studio** from the Activity Bar or Command Palette (`Reqly Studio: Open Dashboard`).
+4. **Re-enter credentials safely:** Because secrets do not transfer across extension IDs, retrieve your target API credentials and Google Gemini BYOK API key from their **original secure sources** (such as a password manager, local secrets vault, or Google AI Studio) and enter them via Reqly Studio's masked prompts. **Do not** attempt to export plaintext secrets from the prior extension, and **never** store credentials in source code, committed environment files, logs, or screenshots.
 
-1. Build or obtain the candidate archive (`extension/artifacts/marketplace-candidate/reqly-studio-0.1.1.vsix`).
-2. In VS Code (or Antigravity IDE), open the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`), open the `...` menu, and select **Extensions: Install from VSIX...**, or run from PowerShell:
+### Visual Studio Marketplace & Open VSX (Once Published)
+
+- **VS Code (Visual Studio Marketplace):** Search for `rainageorge.reqly-studio` (**Reqly Studio — API Testing & Security**) in the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`), or run once listed:
+  ```powershell
+  code --install-extension rainageorge.reqly-studio
+  ```
+- **Compatible IDEs (Open VSX):** Search for `rainageorge.reqly-studio` in your Open VSX-backed Extensions view once the release is published there.
+
+### Manual `.vsix` Installation (GitHub Releases Alternative)
+
+1. Once published, obtain `reqly-studio-0.1.1.vsix` from the repository's [GitHub Releases](https://github.com/rainageorge14/project_reqly/releases) (or build a local VSIX from source via `npm run vsix:pack` inside `extension/`).
+2. In VS Code or Antigravity IDE, open the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`), open the `...` menu, and select **Extensions: Install from VSIX...**, or run from PowerShell:
 
    ```powershell
    # Desktop VS Code
-   code --install-extension ".\extension\artifacts\marketplace-candidate\reqly-studio-0.1.1.vsix"
+   code --install-extension "<path-to>\reqly-studio-0.1.1.vsix"
    ```
 
-> **Note:** Uninstall uses `rainageorge.reqly-studio`. See [Installation Guide](docs/INSTALLATION.md) for isolated `--profile` commands for both VS Code and Antigravity.
+> **Uninstall:** Remove via **Extensions > Uninstall** or `code --uninstall-extension rainageorge.reqly-studio`. See [Installation Guide](docs/INSTALLATION.md) for Antigravity instructions, isolated `--profile` commands, and in-UI credential/history cleanup steps.
 
 ### Local Source / Development Setup
 
@@ -104,9 +121,9 @@ See [Installation Guide](docs/INSTALLATION.md) for full PowerShell instructions 
 - Untrusted workspaces enter `Restricted Mode` (`untrustedWorkspaces: "limited"`).
 - Local security findings and scores are deterministic heuristic checks, **not** comprehensive penetration testing or CVSS security certification.
 - AI failure explanations may contain inaccuracies and should be treated strictly as advisory triage.
-- Runtime verification of the `v0.1.0` baseline covered desktop VS Code (`1.150.0`) and Google Antigravity; final manual installation verification of `rainageorge.reqly-studio v0.1.1` is required prior to Marketplace publication, and prior verification does not imply official vendor endorsement or universal compatibility across every IDE fork.
-- Installing `rainageorge.reqly-studio` after `rainageorge.reqly` (`v0.1.0`) or `reqly-dev.reqly` does not migrate `SecretStorage`, `workspaceState`, `globalState`, or storage directory entries automatically, and simultaneous installation of both extension IDs causes command/view registration conflicts.
-- Public Visual Studio Marketplace and Open VSX publishing of `rainageorge.reqly-studio` remain pending final candidate approval.
+- Manual single-VSIX verification covered desktop VS Code (`1.150.0`) and Google Antigravity IDE; compatibility with unverified IDE forks or official vendor endorsement is not implied.
+- Installing `rainageorge.reqly-studio` without first uninstalling `rainageorge.reqly` (`v0.1.0`) or `reqly-dev.reqly` causes command/view registration conflicts (`reqly.openDashboard`, `reqly.dashboardView`), and `SecretStorage` / workspace state do not migrate automatically across extension IDs.
+- Availability via Visual Studio Marketplace, Open VSX, and GitHub Releases depends on completion of publication to each respective registry or release page.
 
 ---
 
@@ -134,7 +151,7 @@ npm run watch
 npm run package
 ```
 
-> **Note:** `npm run package` produces production-ready bundles under `dist/` with source maps stripped; use `npm run vsix:pack -- --out artifacts/marketplace-candidate/reqly-studio-0.1.1.vsix` and `npm run vsix:validate -- artifacts/marketplace-candidate/reqly-studio-0.1.1.vsix` to package and verify a `.vsix` archive without overwriting prior artifacts. To launch the Extension Development Host during development, open `extension/` in VS Code and press **F5** (`Run Reqly Extension` in `.vscode/launch.json`).
+> **Note:** `npm run package` produces production-ready bundles under `dist/` with source maps stripped; use `npm run vsix:pack` and `npm run vsix:validate` to build and validate a local `.vsix` package cleanly without overwriting prior artifacts. To launch the Extension Development Host during development, open `extension/` in VS Code and press **F5** (`Run Reqly Extension` in `.vscode/launch.json`).
 
 ---
 
