@@ -92,7 +92,7 @@ describe("Phase 5B — Activation, Lazy TypeScript Chunk & Packaging Hygiene", (
 
         const ext = require(${JSON.stringify(distBundle)});
         ext.activate({
-          extension: { packageJSON: { version: "0.1.0" } },
+          extension: { packageJSON: { version: "0.1.1" } },
           extensionUri: { fsPath: ${JSON.stringify(extensionRoot)} },
           secrets: { get: async () => undefined, store: async () => {}, delete: async () => {}, onDidChange: () => ({ dispose() {} }) },
           workspaceState: { get: () => undefined, update: async () => {} },

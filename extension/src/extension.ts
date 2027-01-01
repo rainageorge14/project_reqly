@@ -94,13 +94,13 @@ function buildHostEnvironmentAdapter(
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  const logger = new ReqlyOutputLogger("Reqly");
+  const logger = new ReqlyOutputLogger("Reqly Studio");
   loggerInstance = logger;
 
   const version =
     typeof context.extension.packageJSON?.version === "string"
       ? context.extension.packageJSON.version
-      : "0.1.0";
+      : "0.1.1";
 
   const secretStore = new SecretStorageService(context.secrets);
   const workspaceStorage = new WorkspaceStorageService(context);

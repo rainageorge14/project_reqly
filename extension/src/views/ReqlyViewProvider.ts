@@ -70,7 +70,7 @@ export class ReqlyViewProvider
 
     const panel = vscode.window.createWebviewPanel(
       ReqlyViewProvider.panelType,
-      "Reqly 2.0",
+      "Reqly Studio",
       vscode.ViewColumn.One,
       {
         enableScripts: true,
@@ -214,7 +214,7 @@ export class ReqlyViewProvider
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="${csp};" />
   <link rel="stylesheet" href="${styleUri}" />
-  <title>Reqly 2.0</title>
+  <title>Reqly Studio</title>
 </head>
 <body>
   <div id="root"></div>

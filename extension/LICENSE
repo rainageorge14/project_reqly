@@ -27,7 +27,7 @@ LICENSING SCOPE STATEMENT (SEPARATE FROM THE MIT LICENSE TERMS ABOVE)
 The MIT License terms above apply exclusively to:
 
 1. Original first-party source code, documentation, and assets created for the
-   Reqly VS Code extension (rainageorge.reqly) located inside `extension/`.
+   Reqly Studio VS Code extension (rainageorge.reqly-studio) located inside `extension/`.
 
 2. The following six shared first-party OpenAPI source files incorporated into
    the packaged extension bundle (`extension/dist/extension.js`), identified by

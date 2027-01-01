@@ -1,6 +1,6 @@
 # Troubleshooting Guide
 
-Solutions below match the actual checks and safeguards implemented in **Reqly — API Testing & Security (`rainageorge.reqly`, `v0.1.0`)**.
+Solutions below match the actual checks and safeguards implemented in **Reqly Studio — API Testing & Security (`rainageorge.reqly-studio`, `v0.1.1`)**.
 
 > Never attempt to bypass security errors by disabling Workspace Trust protections, TLS verification, or loopback checks.
 
@@ -128,11 +128,11 @@ Solutions below match the actual checks and safeguards implemented in **Reqly �
 
 ---
 
-## 15. Reconfiguring After `reqly-dev.reqly` -> `rainageorge.reqly`
+## 15. Transitioning From `rainageorge.reqly` (`v0.1.0`) to `rainageorge.reqly-studio` (`v0.1.1`)
 
-- **Symptom:** Previously stored target credentials or Gemini API keys no longer appear after installing `rainageorge.reqly`.
-- **Cause:** Publishing under `rainageorge` replaces the temporary local verification ID `reqly-dev.reqly` with a distinct extension ID (`rainageorge.reqly`). VS Code does not migrate secrets or workspace metadata across publisher IDs automatically.
-- **Resolution:** Uninstall or disable `reqly-dev.reqly` inside your testing profile and re-enter credentials via **Request Builder > Auth > Configure Credential...** and **AI Analysis > Provider Setup > Configure API Key**.
+- **Symptom:** Previously stored target credentials or Gemini API keys no longer appear after installing `rainageorge.reqly-studio`, or commands/views conflict when both extensions are active.
+- **Cause:** `rainageorge.reqly-studio` is a separate extension ID (and `rainageorge.reqly` / `reqly-dev.reqly` secrets, `workspaceState`, `globalState`, and storage paths are isolated by VS Code), while both share internal command/view identifiers (`reqly.openDashboard`, `reqly.dashboardView`).
+- **Resolution:** Disable `rainageorge.reqly` (or `reqly-dev.reqly`), install `rainageorge.reqly-studio`, reload the IDE, and re-enter credentials via **Request Builder > Auth > Configure Credential...** and **AI Analysis > Provider Setup > Configure API Key**.
 
 ---
 

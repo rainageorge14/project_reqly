@@ -25,10 +25,11 @@ describe("Phase 5C — Extension Release Metadata & Branding Integrity", () => {
       fs.readFileSync(path.join(extensionRoot, "package.json"), "utf8")
     ) as Record<string, unknown>;
 
-    assert.equal(pkg.name, "reqly");
-    assert.equal(pkg.displayName, "Reqly — API Testing & Security");
-    assert.equal(pkg.version, "0.1.0");
+    assert.equal(pkg.name, "reqly-studio");
+    assert.equal(pkg.displayName, "Reqly Studio — API Testing & Security");
+    assert.equal(pkg.version, "0.1.1");
     assert.equal(pkg.publisher, "rainageorge");
+    assert.equal(pkg.author, "Raina George");
     assert.equal((pkg.engines as Record<string, string>)?.vscode, "^1.90.0");
     assert.equal(pkg.license, "MIT");
     assert.equal("browser" in pkg, false, "Must not declare browser web extension entrypoint");
@@ -123,6 +124,7 @@ describe("Phase 5C — Extension Release Metadata & Branding Integrity", () => {
     assert.ok(licenseText.includes("MIT License"));
     assert.ok(licenseText.includes("Copyright (c) 2026 Raina George"));
     assert.ok(licenseText.includes("LICENSING SCOPE STATEMENT"));
+    assert.ok(licenseText.includes("rainageorge.reqly-studio"));
     for (const sharedPath of [
       "lib/openapi/index.ts",
       "lib/openapi/normalizer.ts",
@@ -146,6 +148,7 @@ describe("Phase 5C — Extension Release Metadata & Branding Integrity", () => {
       "extension/THIRD_PARTY_NOTICES.txt must exist"
     );
     const text = fs.readFileSync(noticesPath, "utf8");
+    assert.ok(text.includes("rainageorge.reqly-studio v0.1.1"));
     for (const required of [
       "react (version 19.2.8)",
       "react-dom (version 19.2.8)",

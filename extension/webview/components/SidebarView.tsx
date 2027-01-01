@@ -38,7 +38,7 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
             </span>
           )}
           <div className="sidebar-brand-text">
-            <span className="sidebar-title">Reqly</span>
+            <span className="sidebar-title">Reqly Studio</span>
             <span className="sidebar-version mono">v{version}</span>
           </div>
         </div>
@@ -47,7 +47,7 @@ export const SidebarView: React.FC<SidebarViewProps> = ({
           type="button"
           className="btn-secondary btn-xs"
           onClick={() => postToHost({ type: "openDashboardPanel" })}
-          title="Open Reqly 2.0 Dashboard tab"
+          title="Open Reqly Studio Dashboard tab"
         >
           Dashboard
         </button>
