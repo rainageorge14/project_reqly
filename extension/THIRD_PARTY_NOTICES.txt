@@ -1,5 +1,5 @@
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
-Reqly — API Testing & Security (rainageorge.reqly v0.1.0)
+Reqly Studio — API Testing & Security (rainageorge.reqly-studio v0.1.1)
 
 This product includes bundled third-party open-source runtime components inside
 its compiled extension distribution (dist/extension.js, dist/ts-compiler.cjs,

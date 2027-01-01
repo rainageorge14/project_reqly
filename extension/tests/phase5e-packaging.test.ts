@@ -174,13 +174,13 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
     const vsixPath = path.join(
       extensionRoot,
       "artifacts",
-      "final-review",
-      "reqly-0.1.0.vsix"
+      "marketplace-candidate",
+      "reqly-studio-0.1.1.vsix"
     );
     assert.equal(
       fs.existsSync(vsixPath),
       true,
-      "Generated artifacts/final-review/reqly-0.1.0.vsix must exist for validation"
+      "Generated artifacts/marketplace-candidate/reqly-studio-0.1.1.vsix must exist for validation"
     );
 
     const summary = mod.validateVsixArchive(vsixPath);
@@ -342,7 +342,7 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
 
         const ext = require(path.join(extDir, "dist", "extension.js"));
         ext.activate({
-          extension: { packageJSON: { version: "0.1.0" } },
+          extension: { packageJSON: { version: "0.1.1" } },
           extensionUri: { fsPath: extDir },
           secrets: { get: async () => undefined, store: async () => {}, delete: async () => {}, onDidChange: () => ({ dispose() {} }) },
           workspaceState: { get: () => undefined, update: async () => {} },
@@ -527,6 +527,16 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
         ),
       /protected previously reviewed artifact/i
     );
+    for (const protectedRel of [
+      "artifacts/final-review/reqly-0.1.0.vsix",
+      "artifacts/docs-link-hotfix/reqly-0.1.0.vsix",
+      "artifacts/public-release/reqly-0.1.0.vsix",
+    ]) {
+      assert.throws(
+        () => packMod.resolveSafeArtifactOutputPath(protectedRel, extensionRoot),
+        /protected previously reviewed artifact/i
+      );
+    }
 
     // 2. Existing artifact overwrite prevented unless explicitly overridden, plus symlink/junction & dir containment
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "reqly-pack-guard-"));
@@ -671,15 +681,17 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
         { name: "[Content_Types].xml", data: Buffer.from("<Types/>") },
         {
           name: "extension.vsixmanifest",
-          data: Buffer.from('Id="reqly" Version="0.1.0" Publisher="rainageorge" Value="^1.90.0"'),
+          data: Buffer.from(
+            'Id="reqly-studio" Version="0.1.1" Publisher="rainageorge" Value="^1.90.0"'
+          ),
         },
         {
           name: "extension/package.json",
           data: Buffer.from(
             JSON.stringify({
-              name: "reqly",
+              name: "reqly-studio",
               publisher: "rainageorge",
-              version: "0.1.0",
+              version: "0.1.1",
               license: "MIT",
               main: "./dist/extension.js",
               engines: { vscode: "^1.90.0" },
@@ -738,6 +750,46 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
         () => valMod.validateVsixArchive(forbiddenZip),
         /Forbidden archive entry detected: extension\/\.env/i
       );
+
+      // Identity mismatch rejections (wrong name, wrong publisher, wrong version)
+      const wrongIdentityCases = [
+        { name: "reqly", publisher: "rainageorge", version: "0.1.1" },
+        { name: "reqly-studio", publisher: "other-pub", version: "0.1.1" },
+        { name: "reqly-studio", publisher: "rainageorge", version: "0.1.0" },
+      ];
+      for (const [idx, badId] of wrongIdentityCases.entries()) {
+        const badZip = path.join(tmpDir, `wrong-id-${idx}.vsix`);
+        writeStoredZip(badZip, [
+          ...baseEntries.filter(
+            (e) => e.name !== "extension.vsixmanifest" && e.name !== "extension/package.json"
+          ),
+          {
+            name: "extension.vsixmanifest",
+            data: Buffer.from(
+              `Id="${badId.name}" Version="${badId.version}" Publisher="${badId.publisher}" Value="^1.90.0"`
+            ),
+          },
+          {
+            name: "extension/package.json",
+            data: Buffer.from(
+              JSON.stringify({
+                name: badId.name,
+                publisher: badId.publisher,
+                version: badId.version,
+                license: "MIT",
+                main: "./dist/extension.js",
+                engines: { vscode: "^1.90.0" },
+              })
+            ),
+          },
+          validLicense,
+          validNotices,
+        ]);
+        assert.throws(
+          () => valMod.validateVsixArchive(badZip),
+          /identity or license mismatch/i
+        );
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -764,6 +816,14 @@ describe("Phase 5E — VSIX Packaging Configuration, Exclusions & Archive Valida
     assert.equal(
       shaOf(path.join("artifacts", "final-review", "reqly-0.1.0.vsix")),
       "d34751e50b6ff2b5afae8357d9719ad3b37fb0a02800295f07d4b7ef3f0ddfec"
+    );
+    assert.equal(
+      shaOf(path.join("artifacts", "docs-link-hotfix", "reqly-0.1.0.vsix")),
+      "0d020fe0c2f804df24563cd306cfb9f6b256619578aa848460a4305c76f2f19f"
+    );
+    assert.equal(
+      shaOf(path.join("artifacts", "public-release", "reqly-0.1.0.vsix")),
+      "71c1793a4760a4aa18fa822b2d2cb1748a1e7c30f82ce72c21b4f9535c33070e"
     );
   });
 

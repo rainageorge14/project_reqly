@@ -6,16 +6,29 @@ import { fileURLToPath } from "node:url";
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 export const EXTENSION_ROOT = path.resolve(scriptsDir, "..");
 export const ARTIFACTS_DIR = path.join(EXTENSION_ROOT, "artifacts");
-export const DEFAULT_CANDIDATE_VSIX_RELATIVE = path.join(
-  "artifacts",
-  "release-candidate",
-  "reqly-0.1.0.vsix"
-);
+
+export function resolveDefaultCandidateVsixRelative(extensionRoot = EXTENSION_ROOT) {
+  const pkgPath = path.join(extensionRoot, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  if (!pkg?.name || !pkg?.version) {
+    throw new Error(`Invalid package.json identity at "${pkgPath}".`);
+  }
+  return path.join(
+    "artifacts",
+    "marketplace-candidate",
+    `${String(pkg.name)}-${String(pkg.version)}.vsix`
+  );
+}
+
+export const DEFAULT_CANDIDATE_VSIX_RELATIVE = resolveDefaultCandidateVsixRelative(EXTENSION_ROOT);
 
 const PROTECTED_REVIEWED_RELATIVE_PATHS = [
   "reqly-0.1.0.vsix",
   "reqly-0.1.0-theme-refinement.vsix",
   path.join("release-candidate", "reqly-0.1.0.vsix"),
+  path.join("final-review", "reqly-0.1.0.vsix"),
+  path.join("docs-link-hotfix", "reqly-0.1.0.vsix"),
+  path.join("public-release", "reqly-0.1.0.vsix"),
 ];
 
 function getProtectedReviewedArtifactPaths(extensionRoot = EXTENSION_ROOT) {
@@ -475,7 +488,8 @@ export function parsePackCliArgs(argv) {
 
 export function packageExtensionVsix(options = {}) {
   const extensionRoot = options.extensionRoot ?? EXTENSION_ROOT;
-  const rawOutPath = options.outPath ?? DEFAULT_CANDIDATE_VSIX_RELATIVE;
+  const rawOutPath =
+    options.outPath ?? resolveDefaultCandidateVsixRelative(extensionRoot);
   const overwrite = options.overwrite === true;
   const vsceEntrypoint =
     options.vsceEntrypoint ??

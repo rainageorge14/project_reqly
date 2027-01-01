@@ -133,7 +133,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
           )}
           <div>
-            <h1 className="dashboard-title">Reqly 2.0</h1>
+            <h1 className="dashboard-title">Reqly Studio</h1>
             <p className="dashboard-subtitle">
               Local API Workspace · <span className="mono">{state.baseUrl}</span>
             </p>

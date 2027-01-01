@@ -6,11 +6,26 @@ import * as zlib from "node:zlib";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const extensionRoot = path.resolve(scriptsDir, "..");
+
+export function readExpectedPackageIdentity(rootDir = extensionRoot) {
+  const pkgPath = path.join(rootDir, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  return {
+    name: String(pkg.name ?? ""),
+    publisher: String(pkg.publisher ?? ""),
+    version: String(pkg.version ?? ""),
+    license: String(pkg.license ?? "MIT"),
+    main: String(pkg.main ?? "./dist/extension.js"),
+    enginesVscode: String(pkg.engines?.vscode ?? "^1.90.0"),
+  };
+}
+
+const defaultIdentity = readExpectedPackageIdentity(extensionRoot);
 const defaultVsixPath = path.join(
   extensionRoot,
   "artifacts",
-  "release-candidate",
-  "reqly-0.1.0.vsix"
+  "marketplace-candidate",
+  `${defaultIdentity.name}-${defaultIdentity.version}.vsix`
 );
 
 const REQUIRED_EXACT_ENTRIES = [
@@ -157,7 +172,10 @@ export function readAndVerifyVsixArchive(vsixPath) {
   return entries;
 }
 
-export function validateVsixArchive(vsixPath = defaultVsixPath) {
+export function validateVsixArchive(
+  vsixPath = defaultVsixPath,
+  expectedIdentity = readExpectedPackageIdentity(extensionRoot)
+) {
   if (!fs.existsSync(vsixPath)) {
     throw new Error(`VSIX archive not found at ${vsixPath}`);
   }
@@ -239,26 +257,39 @@ export function validateVsixArchive(vsixPath = defaultVsixPath) {
     }
   }
 
+  const expected = {
+    name: expectedIdentity?.name ?? defaultIdentity.name,
+    publisher: expectedIdentity?.publisher ?? defaultIdentity.publisher,
+    version: expectedIdentity?.version ?? defaultIdentity.version,
+    license: expectedIdentity?.license ?? defaultIdentity.license,
+    main: expectedIdentity?.main ?? defaultIdentity.main,
+    enginesVscode: expectedIdentity?.enginesVscode ?? defaultIdentity.enginesVscode,
+  };
+
   const manifest = JSON.parse(byName.get("extension/package.json").data.toString("utf8"));
   if (
-    manifest.name !== "reqly" ||
-    manifest.publisher !== "rainageorge" ||
-    manifest.version !== "0.1.0" ||
-    manifest.license !== "MIT" ||
-    manifest.main !== "./dist/extension.js" ||
-    manifest.engines?.vscode !== "^1.90.0"
+    manifest.name !== expected.name ||
+    manifest.publisher !== expected.publisher ||
+    manifest.version !== expected.version ||
+    manifest.license !== expected.license ||
+    manifest.main !== expected.main ||
+    manifest.engines?.vscode !== expected.enginesVscode
   ) {
-    throw new Error("Packaged extension/package.json identity or license mismatch.");
+    throw new Error(
+      `Packaged extension/package.json identity or license mismatch (expected ${expected.publisher}.${expected.name}@${expected.version}, got ${manifest.publisher}.${manifest.name}@${manifest.version}).`
+    );
   }
 
   const vsixManifestXml = byName.get("extension.vsixmanifest").data.toString("utf8");
   if (
-    !vsixManifestXml.includes('Id="reqly"') ||
-    !vsixManifestXml.includes('Version="0.1.0"') ||
-    !vsixManifestXml.includes('Publisher="rainageorge"') ||
-    !vsixManifestXml.includes('Value="^1.90.0"')
+    !vsixManifestXml.includes(`Id="${expected.name}"`) ||
+    !vsixManifestXml.includes(`Version="${expected.version}"`) ||
+    !vsixManifestXml.includes(`Publisher="${expected.publisher}"`) ||
+    !vsixManifestXml.includes(`Value="${expected.enginesVscode}"`)
   ) {
-    throw new Error("extension.vsixmanifest metadata mismatch.");
+    throw new Error(
+      `extension.vsixmanifest metadata mismatch (expected ${expected.publisher}.${expected.name}@${expected.version}).`
+    );
   }
 
   return {

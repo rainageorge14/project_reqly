@@ -1,6 +1,6 @@
 # Installation & Setup Guide
 
-> **Distribution Notice:** **Reqly — API Testing & Security** (`v0.1.0`, extension ID `rainageorge.reqly`, MIT-licensed for extension scope) is prepared for initial distribution via **GitHub Releases**, with Visual Studio Marketplace and Open VSX planned afterward. No public release is published yet, and final manual installation verification of the licensed candidate `.vsix` remains required.
+> **Distribution Notice:** **Reqly Studio — API Testing & Security** (`v0.1.1`, extension ID `rainageorge.reqly-studio`, MIT-licensed for extension scope) is prepared for Visual Studio Marketplace submission (and Open VSX afterward) following the `extension-v0.1.0` GitHub release of `rainageorge.reqly`. Marketplace publication has not been completed yet.
 
 ---
 
@@ -11,33 +11,37 @@
 - **Node.js & npm (for local source development):** Node.js 20+ recommended (`target: "node20"` in `esbuild.mjs`).
 - **Trusted Local Workspace:** A local directory (`file://` scheme) granted Workspace Trust when working with project files or running requests.
 
-> **Single-VSIX Cross-IDE Compatibility:** Prior pre-licensing local VSIX builds passed manual runtime checks in both desktop VS Code (`1.150.0`) and Google Antigravity IDE using the same single VSIX architecture. Final manual verification of `rainageorge.reqly` in isolated profiles is documented below.
+> **Single-VSIX Cross-IDE Compatibility:** Prior `v0.1.0` verification passed manually in both desktop VS Code (`1.150.0`) and Google Antigravity IDE using the single-VSIX architecture. Final manual verification of `rainageorge.reqly-studio@0.1.1` in isolated profiles is documented below.
 
 ---
 
 ## 2. Installing the Local Candidate VSIX
 
-### Pre-Install Note on `reqly-dev.reqly`
+### Transition Note (`rainageorge.reqly` `v0.1.0` -> `rainageorge.reqly-studio` `v0.1.1`)
 
-Switching `"publisher"` from `reqly-dev` to `rainageorge` creates a distinct extension ID (`rainageorge.reqly`). VS Code and Antigravity do **not** migrate workspace state or `SecretStorage` credentials automatically between publisher IDs. Remove or disable `reqly-dev.reqly` inside your isolated test profile before installing `rainageorge.reqly`, and reconfigure target API or Gemini BYOK secrets as needed.
+`rainageorge.reqly-studio` uses a new extension ID to avoid Marketplace naming conflicts while preserving internal command (`reqly.openDashboard`) and view (`reqly.dashboardView`) identifiers. Running both extensions simultaneously is unsupported and can collide on shared command/view IDs. Furthermore, VS Code and Antigravity isolate `SecretStorage`, `workspaceState`, `globalState`, and local storage per extension ID.
+
+Supported upgrade / transition procedure:
+1. Disable the original `rainageorge.reqly` extension (and any earlier `reqly-dev.reqly` testing build).
+2. Install `rainageorge.reqly-studio`.
+3. Reload the IDE window.
+4. Reconfigure target API secrets, Gemini BYOK keys, and preferences under `rainageorge.reqly-studio`.
 
 ### Via IDE UI
 
 1. Open the Extensions view (`Ctrl+Shift+X` / `Cmd+Shift+X`).
 2. Select the `...` (**Views and More Actions**) menu in the top-right corner of the Extensions panel.
 3. Click **Extensions: Install from VSIX...**.
-4. Choose `extension\artifacts\release-candidate\reqly-0.1.0.vsix` and reload the window if prompted.
+4. Choose `extension\artifacts\marketplace-candidate\reqly-studio-0.1.1.vsix` and reload the window if prompted.
 
 ### Via PowerShell CLI (VS Code & Antigravity)
 
 ```powershell
 # Desktop VS Code (isolated testing profile example)
-code --profile "reqly-verify" --uninstall-extension reqly-dev.reqly
-code --profile "reqly-verify" --install-extension ".\extension\artifacts\release-candidate\reqly-0.1.0.vsix"
+code --profile "reqly-studio-verify" --install-extension ".\extension\artifacts\marketplace-candidate\reqly-studio-0.1.1.vsix"
 
 # Google Antigravity (use `antigravity` CLI if available on PATH, or UI Install from VSIX...)
-antigravity --profile "reqly-verify" --uninstall-extension reqly-dev.reqly
-antigravity --profile "reqly-verify" --install-extension ".\extension\artifacts\release-candidate\reqly-0.1.0.vsix"
+antigravity --profile "reqly-studio-verify" --install-extension ".\extension\artifacts\marketplace-candidate\reqly-studio-0.1.1.vsix"
 ```
 
 ---
@@ -69,8 +73,8 @@ To run the extension in an isolated Extension Development Host:
 
 ## 4. Opening the Sidebar & Dashboard
 
-- Click the **Reqly** Activity Bar icon on the left side of VS Code to open the **Reqly 2.0** sidebar view (`reqly.dashboardView`).
-- Click **Dashboard** in the sidebar header, select any endpoint from the list, or execute **Reqly: Open Dashboard** (`reqly.openDashboard`) from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) to open the **Reqly 2.0** editor tab (`reqly.dashboardPanel`).
+- Click the **Reqly Studio** Activity Bar icon on the left side of VS Code to open the **Reqly Studio** sidebar view (`reqly.dashboardView`).
+- Click **Dashboard** in the sidebar header, select any endpoint from the list, or execute **Reqly Studio: Open Dashboard** (`reqly.openDashboard`) from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) to open the **Reqly Studio** editor tab (`reqly.dashboardPanel`).
 
 ---
 
@@ -112,7 +116,7 @@ Gemini failure analysis is completely optional; all discovery, manual execution,
 ### Updating
 
 - From a newer `.vsix` build: install the newer `.vsix` file via **Extensions: Install from VSIX...** or `code --install-extension <path-to-new.vsix>`.
-- Upgrading from `reqly-dev.reqly` to `rainageorge.reqly` installs a separate extension ID; uninstall `reqly-dev.reqly` cleanly if no longer needed and re-enter any credentials under `rainageorge.reqly`.
+- Upgrading from `rainageorge.reqly` (`v0.1.0`) or `reqly-dev.reqly` to `rainageorge.reqly-studio` installs a separate extension ID; disable the previous extension ID first and re-enter credentials under `rainageorge.reqly-studio`.
 - From source: pull updates, run `npm ci`, and re-run `npm run compile` (or `npm run package`).
 
 ### Uninstalling & Cleaning Up Data
@@ -120,7 +124,7 @@ Gemini failure analysis is completely optional; all discovery, manual execution,
 - Uninstall via VS Code Extensions UI or PowerShell:
 
   ```powershell
-  code --uninstall-extension rainageorge.reqly
+  code --uninstall-extension rainageorge.reqly-studio
   ```
 
 > **Important Retention Note:** Uninstalling a VS Code extension does **not** automatically erase all stored entries from VS Code `SecretStorage`, `workspaceState`, or the extension storage directory (`request-history-*.json`, `test-storage-*.json`, `security-storage-*.json`).

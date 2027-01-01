@@ -46,7 +46,7 @@ function isValidHostMessage(raw: unknown): raw is HostToWebviewMessage {
 
 function App() {
   const [surface, setSurface] = useState<SurfaceKind>("sidebar");
-  const [version, setVersion] = useState("0.1.0");
+  const [version, setVersion] = useState("0.1.1");
   const [iconUri, setIconUri] = useState("");
   const [hostState, setHostState] = useState<ExtensionViewState | null>(null);
   const [progressDiscovered, setProgressDiscovered] = useState<number | undefined>();
@@ -172,7 +172,7 @@ function App() {
   if (!hostState) {
     return (
       <main className="loading-shell">
-        <span>Initializing Reqly 2.0...</span>
+        <span>Initializing Reqly Studio...</span>
       </main>
     );
   }

@@ -1,6 +1,6 @@
 # Privacy & Data Handling
 
-This document describes exactly how **Reqly — API Testing & Security (`rainageorge.reqly`, `v0.1.0`)** stores, isolates, redacts, and transmits data, mapped directly to the extension host implementation.
+This document describes exactly how **Reqly Studio — API Testing & Security (`rainageorge.reqly-studio`, `v0.1.1`)** stores, isolates, redacts, and transmits data, mapped directly to the extension host implementation.
 
 ---
 
@@ -77,7 +77,7 @@ Reqly constructs an **allowlist-first** diagnostic digest before sending anythin
 - **In-Memory AI Cache:** Clears automatically on extension deactivation or model/key/trust changes, or immediately via **Clear Session Cache** (`clearAiCache`).
 - **Local History Files:** Clear using **Clear History** (Request Builder), **Clear Test History** (Automated Tests), and **Clear Security History** (Security).
 
-> **Publisher Transition Note:** Changing publisher ID from the previous local testing identity (`reqly-dev.reqly`) to `rainageorge.reqly` creates a separate extension installation. Stored `SecretStorage` keys and workspace state from `reqly-dev.reqly` are not migrated automatically; delete old keys under the prior build if needed and reconfigure credentials cleanly under `rainageorge.reqly`.
+> **Identity Transition Note:** Changing extension ID from `rainageorge.reqly` (`v0.1.0`) or the earlier local testing ID (`reqly-dev.reqly`) to `rainageorge.reqly-studio` (`v0.1.1`) creates a separate extension installation. Stored `SecretStorage` keys, `workspaceState`, `globalState`, and local storage directories are isolated by VS Code per extension ID and are never read or migrated across extension IDs automatically; delete old keys under the prior build if needed and reconfigure credentials cleanly under `rainageorge.reqly-studio`.
 >
 > Uninstalling the extension removes code binaries, not necessarily VS Code `SecretStorage` or `workspaceState`/`storageUri` directories; remove sensitive keys using the in-UI controls above prior to uninstalling if full cleanup is desired.
 

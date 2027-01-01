@@ -1,6 +1,6 @@
 # Security Architecture & Boundaries
 
-This document details the enforced security controls, verified numeric boundaries, and limitations of **Reqly — API Testing & Security (`rainageorge.reqly`, `v0.1.0`)**.
+This document details the enforced security controls, verified numeric boundaries, and limitations of **Reqly Studio — API Testing & Security (`rainageorge.reqly-studio`, `v0.1.1`)**.
 
 ---
 
@@ -70,7 +70,7 @@ All state-changing HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`) require expli
 3. **Error Disclosure** (`error-disclosure`)
 4. **Headers & CORS** (`security-headers`)
 5. **TLS / Transport** (`tls-transport`)
-*(Active dual-identity **Authorization** probing requires explicit multi-identity configuration and remains deferred as untested in `v0.1.0`.)*
+*(Active dual-identity **Authorization** probing requires explicit multi-identity configuration and remains deferred as untested in `v0.1.1`.)*
 
 ### Check Outcomes vs. Findings (`src/services/security-score.ts`)
 - **`finding` (`confirmed` / `suspected` / `informational`):** Evidence-backed security issue detected.
